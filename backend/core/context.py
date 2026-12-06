@@ -23,16 +23,18 @@ class AnalysisContext:
         self.timestamp = time.time()
         self.agent_logs = []  # List of logs for each agent execution
 
-    def add_log(self, agent_name: str, status: str, start_time: float, end_time: float):
+    def add_log(self, agent_name: str, status: str, start_time: float, end_time: float, metadata: dict = None):
         duration = end_time - start_time
         rounded_duration = round(duration, 4)
-        self.agent_logs.append({
+        log_entry = {
             "agent": agent_name,
             "status": status,
             "start_time": start_time,
             "end_time": end_time,
-            "duration": rounded_duration
-        })
+            "duration": rounded_duration,
+            "metadata": metadata or {}
+        }
+        self.agent_logs.append(log_entry)
         try:
             # Dynamically insert log into Supabase database layer
             from backend.services.database_service import DatabaseService
@@ -40,7 +42,8 @@ class AnalysisContext:
                 analysis_id=self.analysis_id,
                 agent_name=agent_name,
                 status=status,
-                duration=rounded_duration
+                duration=rounded_duration,
+                metadata=metadata or {}
             )
         except Exception:
             pass

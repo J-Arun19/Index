@@ -460,6 +460,7 @@ function ResultPage() {
       : null
   );
   const findings = ufe?.whatRaisedConcern || [];
+  const nominalObservations = ufe?.nominalObservations || [];
   const confTier = ufe?.confidenceTier || ((isNotSuitable || isIllustration) ? "Not Performed" : isLowConfidence ? "Low" : (activeReport.confidenceLevel || "Moderate"));
   const confPct = ufe?.confidencePercentage !== undefined && ufe?.confidencePercentage !== null ? ufe.confidencePercentage : activeReport.confidence;
 
@@ -759,12 +760,6 @@ function ResultPage() {
                     {confTier === "Not Performed" ? "Analysis Not Performed" : `${confTier} Confidence`}
                   </span>
 
-                  {confPct !== null && confPct !== undefined && confTier !== "Not Performed" && (
-                    <span className="inline-flex items-center rounded-full bg-slate-800/80 px-2.5 py-1 text-xs font-semibold text-slate-300 border border-slate-700 font-mono">
-                      Score: {Math.round(confPct)}%
-                    </span>
-                  )}
-
                   {hasSpecialistDisagreement && (
                     <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 px-2.5 py-1 text-xs font-medium text-amber-300 border border-amber-500/20">
                       <Info className="h-3 w-3" /> Mixed Detector Signals
@@ -773,7 +768,7 @@ function ResultPage() {
                 </div>
               </div>
 
-              <ConfidenceRing
+              <ConfidenceScoreBox
                 value={confPct}
                 tone={tone === "neutral" ? "ok" : tone}
                 status={analysisStatus}
@@ -874,6 +869,32 @@ function ResultPage() {
                   );
                 })}
               </div>
+
+              {/* Secondary Nominal Physical Measurements (when FAKE) */}
+              {isFake && nominalObservations.length > 0 && (
+                <div className="pt-2 border-t border-slate-800/80 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold text-slate-300 flex items-center gap-1.5">
+                      <ShieldCheck className="h-3 w-3 text-emerald-400" />
+                      Nominal Physical Measurements (No Splicing Anomalies Detected)
+                    </span>
+                    <span className="text-[10px] text-slate-400 font-mono">
+                      {nominalObservations.length} nominal checks
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {nominalObservations.map((f, idx) => (
+                      <div key={idx} className="rounded border border-emerald-500/20 bg-emerald-950/10 p-2.5 space-y-0.5">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-xs font-semibold text-emerald-300">{f.title}</span>
+                          <span className="text-[9px] uppercase px-1.5 py-0.5 rounded border border-emerald-500/30 bg-emerald-500/20 text-emerald-300 font-mono">Nominal</span>
+                        </div>
+                        <p className="text-[10px] text-slate-400 leading-normal">{f.explanation}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -1356,10 +1377,19 @@ function ResultPage() {
                   <div className="rounded border border-slate-800 bg-slate-900/60 p-3">
                     <div className="text-[10px] uppercase text-slate-400 font-semibold">Confidence Margin</div>
                     <div className="mt-1 text-base font-bold font-mono text-amber-400">
-                      {activeReport.uncertainty !== undefined && activeReport.uncertainty !== null && !isNaN(Number(activeReport.uncertainty)) ? `${(Number(activeReport.uncertainty) * 100).toFixed(1)}%` : "N/A"}
+                      {(() => {
+                        const margin = activeReport.confidenceMargin !== undefined && activeReport.confidenceMargin !== null
+                          ? Number(activeReport.confidenceMargin)
+                          : (activeReport.uncertainty !== undefined && activeReport.uncertainty !== null
+                            ? 1.0 - Number(activeReport.uncertainty)
+                            : (activeReport.fakeProbability !== undefined && activeReport.fakeProbability !== null
+                              ? Math.abs(2.0 * Number(activeReport.fakeProbability) - 1.0)
+                              : null));
+                        return margin !== null && !isNaN(margin) ? `${(margin * 100).toFixed(1)}%` : "N/A";
+                      })()}
                     </div>
                     <div className="mt-0.5 text-[10px] text-slate-500">
-                      Decision margin ambiguity (1 - |2p - 1|)
+                      Separation from decision boundary (|2p - 1|)
                     </div>
                   </div>
                 </div>
@@ -2446,7 +2476,7 @@ function ResultPage() {
   );
 }
 
-function ConfidenceRing({
+function ConfidenceScoreBox({
   value,
   tone,
   status = "ANALYSIS COMPLETE",
@@ -2457,97 +2487,85 @@ function ConfidenceRing({
 }) {
   if (status === "ILLUSTRATION DETECTED") {
     return (
-      <div className="flex flex-col items-center justify-center rounded-lg border border-amber-500/30 bg-amber-950/20 px-3.5 py-3 text-center min-w-[125px] shrink-0">
+      <div className="flex flex-col items-center justify-center rounded-lg border border-amber-500/30 bg-amber-950/20 px-3.5 py-3 text-center min-w-[130px] shrink-0 shadow-sm">
         <FileX className="h-5 w-5 text-amber-400 mb-1" />
-        <div className="text-[9px] font-semibold uppercase tracking-wider text-amber-400">Media Type</div>
-        <div className="text-[11px] font-bold text-amber-200 mt-0.5 font-mono">ILLUSTRATION</div>
+        <div className="text-[10px] font-bold uppercase tracking-wider text-amber-400">Media Type</div>
+        <div className="text-xs font-bold text-amber-200 mt-0.5 font-mono">ILLUSTRATION</div>
       </div>
     );
   }
 
   if (status === "UNSUPPORTED FILE") {
     return (
-      <div className="flex flex-col items-center justify-center rounded-lg border border-slate-700 bg-slate-900/80 px-3.5 py-3 text-center min-w-[125px] shrink-0">
+      <div className="flex flex-col items-center justify-center rounded-lg border border-slate-700 bg-slate-900/80 px-3.5 py-3 text-center min-w-[130px] shrink-0 shadow-sm">
         <FileX className="h-5 w-5 text-slate-400 mb-1" />
-        <div className="text-[9px] font-semibold uppercase tracking-wider text-slate-400">Status</div>
-        <div className="text-[11px] font-bold text-slate-200 mt-0.5 font-mono">UNSUPPORTED FILE</div>
+        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Status</div>
+        <div className="text-xs font-bold text-slate-200 mt-0.5 font-mono">UNSUPPORTED FILE</div>
       </div>
     );
   }
 
   if (status === "ANALYSIS FAILED") {
     return (
-      <div className="flex flex-col items-center justify-center rounded-lg border border-rose-500/30 bg-rose-950/20 px-3.5 py-3 text-center min-w-[125px] shrink-0">
+      <div className="flex flex-col items-center justify-center rounded-lg border border-rose-500/30 bg-rose-950/20 px-3.5 py-3 text-center min-w-[130px] shrink-0 shadow-sm">
         <HelpCircle className="h-5 w-5 text-rose-400 mb-1" />
-        <div className="text-[9px] font-semibold uppercase tracking-wider text-rose-400">Status</div>
-        <div className="text-[11px] font-bold text-rose-200 mt-0.5 font-mono">ANALYSIS FAILED</div>
+        <div className="text-[10px] font-bold uppercase tracking-wider text-rose-400">Status</div>
+        <div className="text-xs font-bold text-rose-200 mt-0.5 font-mono">ANALYSIS FAILED</div>
       </div>
     );
   }
 
-  if (status === "REVIEW RECOMMENDED") {
-    return (
-      <div className="flex flex-col items-center justify-center rounded-lg border border-amber-500/30 bg-amber-950/20 px-3.5 py-3 text-center min-w-[125px] shrink-0">
-        <AlertTriangle className="h-5 w-5 text-amber-400 mb-1" />
-        <div className="text-[9px] font-semibold uppercase tracking-wider text-amber-400">Status</div>
-        <div className="text-[11px] font-bold text-amber-200 mt-0.5 font-mono">REVIEW RECOMMENDED</div>
-        {value !== null && value !== undefined && (
-          <div className="text-[10px] text-amber-400/80 font-mono mt-1 font-semibold">{Math.round(value)}% score</div>
-        )}
-      </div>
-    );
-  }
+  const hasValidScore = typeof value === "number" && !isNaN(value) && value > 0;
+  const numericVal = hasValidScore ? Math.max(0, Math.min(100, Math.round(value))) : null;
 
-  if (value === null || value === undefined) {
-    return (
-      <div className="flex flex-col items-center justify-center rounded-lg border border-emerald-500/30 bg-emerald-950/20 px-3.5 py-3 text-center min-w-[125px] shrink-0">
-        <ShieldCheck className="h-5 w-5 text-emerald-400 mb-1" />
-        <div className="text-[9px] font-semibold uppercase tracking-wider text-emerald-400">Status</div>
-        <div className="text-[11px] font-bold text-emerald-200 mt-0.5 font-mono">ANALYSIS COMPLETE</div>
-      </div>
-    );
-  }
-  const numericVal = Math.max(0, Math.min(100, Math.round(value)));
-  const r = 32;
-  const c = 2 * Math.PI * r;
-  const offset = c - (numericVal / 100) * c;
-  const color =
+  const borderColor =
     tone === "ok"
-      ? "oklch(0.70 0.17 155)"
+      ? "border-emerald-500/30 bg-emerald-950/20"
       : tone === "warning"
-      ? "oklch(0.75 0.18 75)"
-      : "oklch(0.62 0.22 25)";
+      ? "border-amber-500/30 bg-amber-950/20"
+      : tone === "danger"
+      ? "border-rose-500/30 bg-rose-950/20"
+      : "border-slate-800 bg-slate-900/60";
+
+  const textColor =
+    tone === "ok"
+      ? "text-emerald-300"
+      : tone === "warning"
+      ? "text-amber-300"
+      : tone === "danger"
+      ? "text-rose-300"
+      : "text-slate-300";
+
+  const labelColor =
+    tone === "ok"
+      ? "text-emerald-400"
+      : tone === "warning"
+      ? "text-amber-400"
+      : tone === "danger"
+      ? "text-rose-400"
+      : "text-slate-400";
+
   return (
-    <div className="relative h-20 w-20 shrink-0">
-      <svg viewBox="0 0 80 80" className="h-full w-full -rotate-90">
-        <circle
-          cx="40"
-          cy="40"
-          r={r}
-          stroke="rgba(255, 255, 255, 0.08)"
-          strokeWidth="5"
-          fill="none"
-        />
-        <circle
-          cx="40"
-          cy="40"
-          r={r}
-          stroke={color}
-          strokeWidth="5"
-          fill="none"
-          strokeLinecap="round"
-          strokeDasharray={c}
-          strokeDashoffset={offset}
-        />
-      </svg>
-      <div className="absolute inset-0 grid place-items-center text-center">
-        <div>
-          <div className="text-base font-bold font-mono text-slate-100">{numericVal}%</div>
-          <div className="text-[9px] font-semibold uppercase tracking-wider text-slate-400">
-            confidence
-          </div>
-        </div>
+    <div
+      className={cn(
+        "flex flex-col items-center justify-center rounded-lg border px-4 py-3 text-center min-w-[135px] shrink-0 shadow-sm",
+        borderColor
+      )}
+    >
+      <div className={cn("text-[10px] font-bold uppercase tracking-wider", labelColor)}>
+        Confidence Score
+      </div>
+      <div
+        className={cn(
+          "mt-0.5 font-mono font-black",
+          hasValidScore ? "text-2xl sm:text-3xl" : "text-xs sm:text-sm font-semibold",
+          textColor
+        )}
+      >
+        {hasValidScore ? `${numericVal}%` : "Not Available"}
       </div>
     </div>
   );
 }
+
+const ConfidenceRing = ConfidenceScoreBox;

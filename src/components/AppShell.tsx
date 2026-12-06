@@ -1,43 +1,77 @@
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
-import { LayoutDashboard, ScanSearch, Activity, FileCheck2, LogOut } from "lucide-react";
+import { LayoutDashboard, ScanSearch, Activity, FileCheck2, LogOut, ShieldCheck } from "lucide-react";
 import type { ReactNode } from "react";
 import { Logo } from "./Logo";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import { authStore, useAuthState } from "@/lib/auth-store";
 import { analysisStore } from "@/lib/analysis-store";
 import { supabase } from "@/lib/supabase";
 
-const nav = [
-  { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
-  { to: "/analysis", label: "New Analysis", icon: ScanSearch },
-  { to: "/monitoring", label: "Real-Time Monitoring", icon: Activity },
-  { to: "/result", label: "Latest Result", icon: FileCheck2 },
-] as const;
-
+interface NavItem {
+  to: string;
+  label: string;
+  icon: any;
+  search?: Record<string, string>;
+  badge?: string;
+}
 
 export function AppShell({
   children,
   title,
   description,
   actions,
+  fullWidth = false,
 }: {
   children: ReactNode;
   title: string;
   description?: string;
   actions?: ReactNode;
+  fullWidth?: boolean;
 }) {
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const navigate = useNavigate();
   const { user } = useAuthState();
 
+  const currentTab = (search as Record<string, any>)?.tab;
+  const canAccessGovernance = Boolean(user?.isAnalyst || user?.isAdmin);
+
+  const navItems: NavItem[] = [
+    { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard, search: { tab: "overview" } },
+    ...(canAccessGovernance
+      ? [
+          {
+            to: "/dashboard",
+            label: "Feedback & Governance",
+            icon: ShieldCheck,
+            search: { tab: "feedback_review" },
+            badge: user?.isAdmin ? "Admin" : "Analyst",
+          },
+        ]
+      : []),
+    { to: "/analysis", label: "New Analysis", icon: ScanSearch },
+    { to: "/monitoring", label: "Real-Time Monitoring", icon: Activity },
+    { to: "/result", label: "Latest Result", icon: FileCheck2 },
+  ];
+
+  const isItemActive = (item: NavItem) => {
+    if (item.to === "/dashboard") {
+      if (pathname !== "/dashboard") return false;
+      if (item.search?.tab === "feedback_review") {
+        return currentTab === "feedback_review";
+      }
+      return !currentTab || currentTab === "overview";
+    }
+    return pathname === item.to;
+  };
+
   const handleSignOut = async () => {
     try {
-      await supabase.auth.signOut();
+      await authStore.signOut();
     } catch (e) {
-      console.error("Supabase signOut error:", e);
+      console.error("SignOut error:", e);
     }
-    authStore.signOut();
     navigate({ to: "/login" });
   };
 
@@ -45,7 +79,7 @@ export function AppShell({
     <div className="flex min-h-screen bg-background text-foreground font-sans antialiased">
       {/* Sidebar */}
       <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col border-r border-border/80 bg-sidebar px-3 py-5 lg:flex">
-        <Link to="/dashboard" className="px-2 py-1">
+        <Link to="/dashboard" search={{ tab: "overview" }} className="px-2 py-1">
           <Logo />
         </Link>
 
@@ -54,27 +88,43 @@ export function AppShell({
         </div>
 
         <nav className="mt-2 flex flex-col gap-0.5">
-          {nav.map((item) => {
-            const active = pathname === item.to;
+          {navItems.map((item) => {
+            const active = isItemActive(item);
             const Icon = item.icon;
             return (
               <Link
-                key={item.to}
-                to={item.to}
+                key={item.label}
+                to={item.to as any}
+                search={item.search as any}
                 onClick={() => {
                   if (item.to === "/result") {
                     analysisStore.selectReport(null);
                   }
                 }}
                 className={cn(
-                  "group flex items-center gap-2.5 rounded-md px-2.5 py-2 text-xs transition-colors",
+                  "group flex items-center justify-between rounded-md px-2.5 py-2 text-xs transition-colors",
                   active
                     ? "bg-slate-800/90 text-slate-100 font-medium border-l-2 border-sky-500 pl-2"
                     : "text-slate-400 hover:bg-slate-800/50 hover:text-slate-200",
                 )}
               >
-                <Icon className={cn("h-4 w-4 shrink-0", active ? "text-sky-400" : "text-slate-400 group-hover:text-slate-200")} />
-                <span className="truncate">{item.label}</span>
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Icon className={cn("h-4 w-4 shrink-0", active ? "text-sky-400" : "text-slate-400 group-hover:text-slate-200")} />
+                  <span className="truncate">{item.label}</span>
+                </div>
+                {item.badge && (
+                  <Badge
+                    variant="outline"
+                    className={cn(
+                      "ml-1.5 px-1.5 py-0 text-[9px] uppercase tracking-wider border",
+                      item.badge === "Admin"
+                        ? "border-sky-500/50 text-sky-400 bg-sky-950/30"
+                        : "border-emerald-500/50 text-emerald-400 bg-emerald-950/30"
+                    )}
+                  >
+                    {item.badge}
+                  </Badge>
+                )}
               </Link>
             );
           })}
@@ -97,7 +147,19 @@ export function AppShell({
                 {user.name.charAt(0).toUpperCase()}
               </div>
               <div className="min-w-0 flex-1">
-                <div className="truncate text-xs font-medium text-slate-200">{user.name}</div>
+                <div className="flex items-center gap-1.5">
+                  <span className="truncate text-xs font-medium text-slate-200">{user.name}</span>
+                  {user.isAdmin && (
+                    <span className="rounded bg-sky-500/20 px-1 py-0.2 text-[9px] font-semibold text-sky-300 border border-sky-500/30">
+                      ADMIN
+                    </span>
+                  )}
+                  {!user.isAdmin && user.isAnalyst && (
+                    <span className="rounded bg-emerald-500/20 px-1 py-0.2 text-[9px] font-semibold text-emerald-300 border border-emerald-500/30">
+                      ANALYST
+                    </span>
+                  )}
+                </div>
                 <div className="truncate text-[11px] text-slate-400">{user.email}</div>
               </div>
             </div>
@@ -117,7 +179,12 @@ export function AppShell({
       {/* Main Content Area */}
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-10 border-b border-border/80 bg-background/90 backdrop-blur">
-          <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3.5 sm:px-6 lg:px-8">
+          <div
+            className={cn(
+              "mx-auto flex items-center justify-between gap-4 px-4 py-3.5 sm:px-6 lg:px-8",
+              fullWidth ? "w-full max-w-[1720px]" : "max-w-6xl"
+            )}
+          >
             <div className="min-w-0">
               <h1 className="truncate text-base font-semibold tracking-tight text-slate-100 sm:text-lg">
                 {title}
@@ -131,33 +198,50 @@ export function AppShell({
             {actions && <div className="shrink-0">{actions}</div>}
           </div>
           {/* Mobile Nav */}
-          <div className="mx-auto flex max-w-6xl gap-1 overflow-x-auto px-4 pb-2 sm:px-6 lg:hidden">
-            {nav.map((item) => {
-              const active = pathname === item.to;
+          <div
+            className={cn(
+              "mx-auto flex gap-1 overflow-x-auto px-4 pb-2 sm:px-6 lg:hidden",
+              fullWidth ? "w-full max-w-[1720px]" : "max-w-6xl"
+            )}
+          >
+            {navItems.map((item) => {
+              const active = isItemActive(item);
               return (
                 <Link
-                  key={item.to}
-                  to={item.to}
+                  key={item.label}
+                  to={item.to as any}
+                  search={item.search as any}
                   onClick={() => {
                     if (item.to === "/result") {
                       analysisStore.selectReport(null);
                     }
                   }}
                   className={cn(
-                    "shrink-0 rounded-md px-2.5 py-1 text-xs",
+                    "shrink-0 rounded-md px-2.5 py-1 text-xs inline-flex items-center gap-1.5",
                     active
-                      ? "bg-slate-800 text-slate-100 font-medium"
+                      ? "bg-slate-800 text-slate-100 font-medium border border-slate-700"
                       : "text-slate-400 hover:text-slate-200",
                   )}
                 >
-                  {item.label}
+                  <item.icon className="h-3 w-3" />
+                  <span>{item.label}</span>
+                  {item.badge && (
+                    <span className="rounded bg-sky-500/20 px-1 py-0.2 text-[9px] text-sky-300">
+                      {item.badge}
+                    </span>
+                  )}
                 </Link>
               );
             })}
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 lg:px-8">
+        <main
+          className={cn(
+            "mx-auto w-full flex-1 px-4 py-6 sm:px-6 lg:px-8",
+            fullWidth ? "max-w-[1720px]" : "max-w-6xl"
+          )}
+        >
           {children}
         </main>
       </div>

@@ -1,15 +1,21 @@
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate, redirect } from "@tanstack/react-router";
 import { useState, useEffect, type FormEvent } from "react";
 import { Eye, EyeOff, Mail, Lock, ArrowRight, ShieldCheck, Loader2 } from "lucide-react";
 import { Logo } from "@/components/Logo";
 import { Checkbox } from "@/components/ui/checkbox";
 import { toast } from "sonner";
-import { authStore, useAuthState } from "@/lib/auth-store";
+import { authStore, useAuthState, extractUserFromSession } from "@/lib/auth-store";
 import { MediaVerificationVisual } from "@/components/MediaVerificationVisual";
 import { CyberBackground } from "@/components/CyberBackground";
 import { supabase } from "@/lib/supabase";
 
 export const Route = createFileRoute("/login")({
+  beforeLoad: async () => {
+    const isAuthed = await authStore.ensureInitialized();
+    if (isAuthed && authStore.get().user) {
+      throw redirect({ to: "/dashboard" });
+    }
+  },
   head: () => ({
     meta: [
       { title: "SatyaDrishti | Sign In" },
@@ -29,13 +35,13 @@ function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [rememberSession, setRememberSession] = useState(false);
-  const { user } = useAuthState();
+  const { user, isInitialized } = useAuthState();
 
   useEffect(() => {
-    if (user) {
+    if (isInitialized && user) {
       navigate({ to: "/dashboard" });
     }
-  }, [user, navigate]);
+  }, [user, isInitialized, navigate]);
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -96,11 +102,7 @@ function LoginPage() {
         });
 
         const authUser = data.user;
-        let userProfile = {
-          id: authUser.id,
-          name: authUser.user_metadata?.full_name || authUser.email?.split("@")[0] || "Forensic Analyst",
-          email: authUser.email || cleanEmail,
-        };
+        let userProfile = extractUserFromSession(data.session);
 
         // 2. Safe, idempotent profile check with public.users
         try {
@@ -110,19 +112,21 @@ function LoginPage() {
             .eq("email", userProfile.email)
             .maybeSingle();
 
-          if (profileRow) {
+          if (profileRow && profileRow.name) {
             userProfile = {
-              id: authUser.id,
-              name: profileRow.name || userProfile.name,
-              email: profileRow.email,
+              ...userProfile,
+              name: profileRow.name,
             };
           }
         } catch (profileErr) {
           console.warn("Optional profile lookup bypassed:", profileErr);
         }
 
-        // 3. Establish active session in application store and navigate
-        authStore.signIn(userProfile);
+        // 3. Establish active session in application store and immediately verify server role
+        authStore.signIn(userProfile, data.session);
+        if (data.session.access_token) {
+          await authStore.syncRole(data.session.access_token);
+        }
         toast.success("Welcome back! Sign in successful.");
         navigate({ to: "/dashboard" });
         return;
@@ -313,26 +317,11 @@ function LoginPage() {
               </div>
             </form>
 
-            {/* Understated Guest Analyst Entry & Security Note */}
-            <div className="mt-8 space-y-3.5 border-t border-white/[0.06] pt-5 animate-fade-slide-up [animation-delay:240ms]">
+            {/* Security Note */}
+            <div className="mt-8 space-y-2 border-t border-white/[0.06] pt-5 animate-fade-slide-up [animation-delay:240ms]">
               <div className="flex items-center gap-2 text-[11px] text-slate-400">
                 <ShieldCheck className="h-3.5 w-3.5 text-teal-400 shrink-0" aria-hidden="true" />
-                <span>Zero-Trust Forensic Pipeline Active</span>
-              </div>
-
-              <div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    authStore.signInGuest();
-                    toast.success("Signed in as Guest Forensic Analyst.");
-                    navigate({ to: "/dashboard" });
-                  }}
-                  className="inline-flex items-center gap-1.5 text-xs text-slate-400 transition-colors hover:text-cyan-300 focus-visible:outline-none focus-visible:underline cursor-pointer"
-                >
-                  <span>Continue as guest analyst</span>
-                  <ArrowRight className="h-3 w-3" aria-hidden="true" />
-                </button>
+                <span>Zero-Trust Forensic Pipeline • Cryptographic Session Verification</span>
               </div>
             </div>
           </div>

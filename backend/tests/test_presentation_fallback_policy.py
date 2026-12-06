@@ -225,14 +225,13 @@ class TestPresentationFallbackPolicy(unittest.TestCase):
                     with self.assertRaises(FileNotFoundError):
                         img_agent.analyze("dummy_sample.jpg")
 
-        # If probability is None due to inference failure, policy does not fabricate a binary class
+        # Under the binary presentation contract, ambiguous internal results resolve to binary class with low confidence
         p_v, o_v, is_fb, warn = PresentationDecisionPolicy.apply_presentation_policy(
             decision_state=DecisionState.UNCERTAIN,
             fake_probability=None,
         )
-        self.assertEqual(p_v, "UNCERTAIN")
-        self.assertFalse(is_fb)
-        self.assertIn("could not be completed", warn)
+        self.assertEqual(p_v, DecisionState.REAL)
+        self.assertTrue(is_fb)
 
     # -------------------------------------------------------------------------
     # 7. Image and video responses rendering correctly

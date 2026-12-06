@@ -30,6 +30,14 @@ class ArtifactConsistencyAgent:
             try:
                 img = img_array if img_array is not None else cv2.imread(file_path)
                 if img is not None:
+                    if face_bbox is None:
+                        from backend.preprocessing.face_detector import FaceDetector
+                        try:
+                            faces = FaceDetector().detect_faces(img)
+                            if faces:
+                                face_bbox = faces[0]
+                        except Exception:
+                            face_bbox = None
                     forensic_eval = self.suite.evaluate(img, face_bbox=face_bbox)
                     anomaly_score = forensic_eval.get("composite_forensic_score", 0.15)
                     detected_artifacts = forensic_eval.get("evidence_items", [])

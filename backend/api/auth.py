@@ -176,4 +176,31 @@ def forgot_password():
         }), 500
 
 
+@auth_bp.route('/me', methods=['GET'])
+def get_current_user_profile():
+    """
+    Returns the authenticated user's trusted profile and resolved security role.
+    Requires a valid cryptographic session token.
+    """
+    from backend.utils.auth import get_authenticated_user, get_user_role, is_authorized_admin, is_authorized_analyst_or_admin
+    user_info, error_resp = get_authenticated_user(request)
+    if error_resp:
+        return error_resp
+
+    role = get_user_role(user_info)
+    is_admin, _ = is_authorized_admin(user_info)
+    is_analyst, _ = is_authorized_analyst_or_admin(user_info)
+
+    return jsonify({
+        "status": "success",
+        "user": {
+            "id": user_info.get("id"),
+            "email": user_info.get("email"),
+            "role": role,
+            "is_admin": is_admin,
+            "is_analyst": is_analyst
+        }
+    }), 200
+
+
 

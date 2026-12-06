@@ -8,11 +8,28 @@ function record(error: unknown) {
   lastCapturedError = { error, at: Date.now() };
 }
 
-if (typeof globalThis.addEventListener === "function") {
-  globalThis.addEventListener("error", (event) => record((event as ErrorEvent).error ?? event));
-  globalThis.addEventListener("unhandledrejection", (event) =>
-    record((event as PromiseRejectionEvent).reason),
-  );
+let isInitialized = false;
+
+export function initErrorCapture(): void {
+  if (isInitialized) return;
+  isInitialized = true;
+  try {
+    if (typeof globalThis.addEventListener === "function") {
+      globalThis.addEventListener("error", (event) => record((event as ErrorEvent).error ?? event));
+      globalThis.addEventListener("unhandledrejection", (event) =>
+        record((event as PromiseRejectionEvent).reason),
+      );
+    }
+  } catch {
+    // Gracefully ignore if addEventListener is restricted or fails in SSR
+  }
+}
+
+// Safely schedule initialization without blocking module load
+if (typeof queueMicrotask === "function") {
+  queueMicrotask(() => initErrorCapture());
+} else {
+  setTimeout(() => initErrorCapture(), 0);
 }
 
 export function consumeLastCapturedError(): unknown {

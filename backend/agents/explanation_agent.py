@@ -40,11 +40,8 @@ def generate_user_friendly_explanation(
         if confidence is not None:
             c = float(confidence)
             conf_pct = round(c if c > 1.0 else c * 100.0, 1)
-        elif fake_probability is not None:
-            fp = float(fake_probability)
-            conf_pct = round(max(fp, 1.0 - fp) * 100.0, 1)
         else:
-            conf_pct = 52.0
+            conf_pct = None
     else:
         if confidence is not None:
             c = float(confidence)
@@ -272,24 +269,54 @@ def generate_user_friendly_explanation(
                 }
             ]
 
-    # Select top 4 most informative findings, prioritizing matches to verdict
+    # Grounded evidence check: distinguish physical forensic detection from neural model activation
+    has_physical_anomalies = any(f["status"] == "concern" for f in findings)
+    suspicious_count = forensic_evidence.get("suspicious_signal_count", 0) if isinstance(forensic_evidence, dict) else 0
+    tampering = forensic_evidence.get("tampering_detected", False) if isinstance(forensic_evidence, dict) else False
+    has_confirmed_tampering = bool(has_physical_anomalies or suspicious_count >= 2 or tampering)
+
+    # Select findings strictly grounded in evidence
     if norm_v == "FAKE":
         concern_items = [f for f in findings if f["status"] == "concern"]
-        other_items = [f for f in findings if f["status"] != "concern"]
-        selected_findings = (concern_items + other_items)[:4]
+        if concern_items:
+            selected_findings = concern_items[:4]
+        else:
+            # When neural models flag FAKE but physical checks are nominal,
+            # do not mislabel authentic physical checks as causes of concern.
+            selected_findings = [
+                {
+                    "title": "Neural Model Feature Detection",
+                    "explanation": "Specialist deep learning facial classifiers detected statistical patterns characteristic of AI synthesis.",
+                    "status": "concern",
+                }
+            ]
+        nominal_observations = [f for f in findings if f["status"] == "authentic"][:4]
     else:
         auth_items = [f for f in findings if f["status"] == "authentic"]
-        other_items = [f for f in findings if f["status"] != "authentic"]
-        selected_findings = (auth_items + other_items)[:4]
+        selected_findings = (auth_items if auth_items else findings)[:4]
+        nominal_observations = selected_findings
 
     # 3. Dynamic "What Does This Mean?" (2-3 plain-language sentences)
     m_label = "video" if media_type == "video" else "image"
     if norm_v == "FAKE":
         if conf_tier == "High":
+            if has_confirmed_tampering:
+                what_does_this_mean = (
+                    f"Our analysis indicates strong evidence that this {m_label} has been artificially generated or digitally altered. "
+                    f"Specialist neural models and physical forensic measurements identified corroborating anomalies across facial regions. "
+                    f"The visual characteristics observed are highly consistent with deepfake technology."
+                )
+            else:
+                what_does_this_mean = (
+                    f"Our analysis indicates that specialist neural detection models identified statistical feature patterns "
+                    f"characteristic of AI-generated face synthesis. Note that physical compression and sensor noise measurements "
+                    f"remained nominal and did not identify localized splicing."
+                )
+        elif disagreement_detected or is_binary_fallback:
             what_does_this_mean = (
-                f"Our analysis indicates strong evidence that this {m_label} has been artificially generated or digitally altered. "
-                f"Multiple independent forensic checks identified synthetic anomalies across key facial regions. "
-                f"The visual characteristics observed are highly consistent with deepfake technology."
+                f"The neural detection models suggest possible manipulation, while forensic measurements "
+                f"and secondary assessments favor genuine camera capture. The evidence is conflicting, "
+                f"so the result should be treated cautiously and independently verified."
             )
         else:
             what_does_this_mean = (
@@ -303,6 +330,12 @@ def generate_user_friendly_explanation(
                 f"Our analysis found no significant evidence of digital manipulation or artificial generation in this {m_label}. "
                 f"The facial features, skin texture, lighting, and camera noise patterns closely match genuine photographic capture. "
                 f"While no automated tool can guarantee 100% authenticity, the visual evidence strongly supports that this {m_label} is authentic."
+            )
+        elif disagreement_detected or is_binary_fallback:
+            what_does_this_mean = (
+                f"Our analysis found that the evaluated facial characteristics generally appear authentic, though automated inspection tools produced conflicting indications. "
+                f"Specialist models and camera sensor physics align with genuine capture, but mixed detector signals limit certainty. "
+                f"Independent verification through original sources is recommended."
             )
         else:
             what_does_this_mean = (
@@ -388,6 +421,7 @@ def generate_user_friendly_explanation(
         "what_raised_concern": selected_findings,
         "why_confidence_is_limited": why_confidence_is_limited,
         "what_should_user_do": what_should_user_do,
+        "nominal_observations": nominal_observations,
         "is_conflicted": bool(disagreement_detected or is_binary_fallback),
     }
 

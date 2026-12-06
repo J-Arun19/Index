@@ -40,7 +40,12 @@ class ViTDetector(nn.Module):
 
         try:
             self.processor = AutoImageProcessor.from_pretrained(self.model_id)
-            self.model = AutoModelForImageClassification.from_pretrained(self.model_id)
+            use_fp16 = bool(self.device == "cuda" and torch.cuda.is_available())
+            self.model = AutoModelForImageClassification.from_pretrained(
+                self.model_id,
+                dtype=torch.float16 if use_fp16 else torch.float32,
+                low_cpu_mem_usage=True,
+            )
             self.model.eval()
             self.to(self.device)
             logger.info(f"Loaded ViT detector ({self.model_id}) onto {self.device}")
@@ -75,6 +80,12 @@ class ViTDetector(nn.Module):
         Returns:
             torch.Tensor: Logits (B, 2)
         """
+        try:
+            p_dtype = next(self.model.parameters()).dtype
+            if pixel_values.dtype != p_dtype:
+                pixel_values = pixel_values.to(p_dtype)
+        except Exception:
+            pass
         outputs = self.model(pixel_values=pixel_values)
         return outputs.logits
 

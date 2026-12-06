@@ -88,6 +88,7 @@ class MediaTypeDetector:
         # 3. Facial Morphology & Stylization Geometry
         # ---------------------------------------------------------------------
         is_stylized_face = False
+        has_stylized_eyes = False
         face_stylization_signals: List[str] = []
         if face_records is None:
             if hasattr(self.detector, "detect_faces_with_landmarks"):
@@ -117,21 +118,16 @@ class MediaTypeDetector:
                 scores["eyes_to_mouth_ratio"] = round(eyes_to_mouth_ratio, 3)
 
                 # Human biological invariants vs 2D stylized art:
-                # Human eye width is 18-27% of face width, eye height is 10-22% of face height.
-                # In anime/cartoon art, eye width > 30% of face width or eye height > 28% of face height,
-                # and eye width is > 50% of mouth width.
-                if eye_w_ratio > 0.31 or eye_h_ratio > 0.30:
-                    face_stylization_signals.append(
-                        f"Disproportionately large stylized eye geometry (eye width ratio: {eye_w_ratio:.2f}, eye height ratio: {eye_h_ratio:.2f}) characteristic of 2D anime/illustration."
-                    )
-                if eyes_to_mouth_ratio > 0.55:
-                    face_stylization_signals.append(
-                        f"Non-photographic eye-to-mouth ratio ({eyes_to_mouth_ratio:.2f}) typical of stylized character illustration."
-                    )
+                # Human eye bounding boxes from Haar cascades frequently span 18-28% of face width/height.
+                # In anime/cartoon art, the eye geometry is stylized (width > 32%, height > 30%)
+                # AND accompanied by flat digital cel-shading on the cheeks (lacking biological skin pores/noise)
+                # or dark inked line contour strokes.
+                has_stylized_eyes = (eye_w_ratio > 0.32 and eye_h_ratio > 0.28)
 
-                # Cheek skin texture: real human skin has non-zero biological micro-texture/pores;
-                # anime has flat cel-shading fill.
+                # Cheek skin texture: real human skin has biological micro-texture/pores/sensor noise (flat ratio < 0.20);
+                # anime/cartoons have uniform cel-shading fill (flat ratio > 0.28).
                 cheeks_box = lm.get("cheeks_box")
+                cheek_flat_ratio = 0.0
                 if cheeks_box:
                     cx, cy, cw, ch = cheeks_box
                     cx_c = max(0, cx)
@@ -145,14 +141,12 @@ class MediaTypeDetector:
                         c_var = np.maximum(0, c_sq - c_mean ** 2)
                         cheek_flat_ratio = float(np.mean(c_var < 2.0))
                         scores["cheek_flat_ratio"] = round(cheek_flat_ratio, 3)
-                        if cheek_flat_ratio > 0.40 and len(face_stylization_signals) > 0:
-                            face_stylization_signals.append(
-                                f"Cheek region exhibits flat cel-shading fill (flat ratio: {cheek_flat_ratio:.2f}) rather than organic skin texture."
-                            )
 
-        if len(face_stylization_signals) >= 1:
-            is_stylized_face = True
-            reasons.extend(face_stylization_signals)
+                has_flat_cheeks = scores.get("cheek_flat_ratio", 0.0) >= 0.28
+                if has_stylized_eyes and has_flat_cheeks:
+                    face_stylization_signals.append(
+                        f"Disproportionately large stylized eye geometry (eye width: {eye_w_ratio:.2f}, eye height: {eye_h_ratio:.2f}) with cel-shaded cheek fills characteristic of 2D anime/illustration."
+                    )
 
         # ---------------------------------------------------------------------
         # 4. Inked Line Stroke Contours (Black Top-Hat / Outline Detection)
@@ -162,6 +156,13 @@ class MediaTypeDetector:
         ink_line_pixels = black_hat > 8
         ink_line_ratio = float(np.mean(ink_line_pixels))
         scores["ink_line_ratio"] = round(ink_line_ratio, 4)
+
+        # A stylized face requires anatomical stylization (large eyes) combined with flat cel-shading
+        # OR dark inked contour strokes. Flat cheeks alone do NOT make a face stylized,
+        # as genuine studio-lit photographs and smooth human skin naturally exhibit high cheek flatness.
+        if len(face_stylization_signals) >= 1 or (has_stylized_eyes and ink_line_ratio >= 0.015):
+            is_stylized_face = True
+            reasons.extend(face_stylization_signals)
 
         # ---------------------------------------------------------------------
         # 5. Multi-modal / Vision Assessment (if available)
@@ -179,16 +180,21 @@ class MediaTypeDetector:
         illustration_evidence_count = 0
         if is_stylized_face:
             illustration_evidence_count += 3
-        if scores.get("eye_w_ratio", 0) > 0.30:
+        if has_stylized_eyes and not is_stylized_face:
             illustration_evidence_count += 2
-        if scores.get("cheek_flat_ratio", 0) > 0.35:
-            illustration_evidence_count += 1
+        if ink_line_ratio >= 0.020:
+            illustration_evidence_count += 2
         if vision_says_illustration:
             illustration_evidence_count += 3
 
         scores["illustration_evidence_count"] = illustration_evidence_count
 
-        if illustration_evidence_count >= 3:
+        # Organic human skin pores/texture (cheek_flat_ratio < 0.22) conclusively rules out 2D cel-shading illustrations
+        # unless external multi-modal vision confirms a non-photographic artistic medium.
+        if (
+            (illustration_evidence_count >= 4 or (is_stylized_face and ink_line_ratio >= 0.018) or (is_stylized_face and vision_says_illustration))
+            and (scores.get("cheek_flat_ratio", 0) >= 0.25 or vision_says_illustration)
+        ):
             verdict = self.ILLUSTRATION_OR_CARTOON
             confidence = min(0.98, 0.70 + 0.08 * illustration_evidence_count)
             explanation = (
@@ -196,10 +202,14 @@ class MediaTypeDetector:
                 "The photographic deepfake detection models are not sufficient to determine whether this "
                 "artwork was created by a human or generated by AI."
             )
-        elif illustration_evidence_count == 0 and scores.get("eye_w_ratio", 0) < 0.28:
+        elif scores.get("cheek_flat_ratio", 0) < 0.22 and not vision_says_illustration:
             verdict = self.PHOTOGRAPHIC
             confidence = 0.90
             explanation = "Media exhibits optical and anatomical characteristics consistent with photographic imagery."
+        elif illustration_evidence_count == 0:
+            verdict = self.PHOTOGRAPHIC
+            confidence = 0.85
+            explanation = "Media exhibits optical characteristics consistent with photographic imagery."
         else:
             verdict = self.UNCERTAIN
             confidence = 0.50

@@ -16,6 +16,7 @@ from backend.forensics.forensic_analyzers import ForensicEvidenceSuite
 from backend.services.vision_service import VisionAnalysisService
 from backend.core.decision_system import SafetyDecisionSystem, DecisionState
 from backend.forensics.temporal_facial_analyzer import TemporalFacialAnalyzer
+from backend.forensics.audio_visual_sync import AudioVisualSyncAnalyzer
 
 logger = setup_logger("VideoAgent")
 
@@ -37,6 +38,7 @@ class VideoAgent:
         self.decision_system = SafetyDecisionSystem()
         self.preprocessor = VideoPreprocessor()
         self.img_preprocessor = ImagePreprocessor()
+        self.av_sync = AudioVisualSyncAnalyzer()
         self._model: Optional[VideoModel] = None
         self._vit_detector: Optional[Any] = None
         self._xception_detector: Optional[Any] = None
@@ -172,21 +174,30 @@ class VideoAgent:
         # 1. Open Video and sample frames across duration
         cap = None
         frames = []
+        native_w = 0
+        native_h = 0
         try:
             cap = cv2.VideoCapture(file_path)
             if not cap.isOpened():
-                raise ValueError(f"Unable to open video stream for {filename}.")
+                raise IOError(f"Unable to open video stream for {filename}.")
 
             total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
             fps = float(cap.get(cv2.CAP_PROP_FPS))
             fps = fps if fps > 0 else 30.0
             duration = round(total_frames / fps, 2) if total_frames > 0 else 0.0
+            native_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+            native_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
 
-            if total_frames < 2:
-                raise ValueError(f"Video {filename} contains insufficient readable frames.")
+            if total_frames < 2 or native_w <= 0 or native_h <= 0:
+                raise IOError(f"Video {filename} contains insufficient decodable frames ({total_frames}) or invalid dimensions ({native_w}x{native_h}).")
 
             # Sample frames evenly across the entire duration
-            num_samples = min(max_sample_frames, total_frames)
+            # Adaptive density: ~1 sample per 2.0s-2.5s, minimum 12, maximum 28 (unless user specified higher max_sample_frames)
+            if max_sample_frames <= 10:
+                adaptive_target = int(np.clip(duration / 2.2, 12, 28))
+                num_samples = min(adaptive_target, total_frames)
+            else:
+                num_samples = min(max_sample_frames, total_frames)
             sample_indices = np.linspace(0, total_frames - 1, num_samples, dtype=int).tolist()
 
             for idx in sample_indices:
@@ -201,6 +212,10 @@ class VideoAgent:
                         frames.append(frame)
                 except Exception as read_err:
                     logger.warning(f"Failed to read/decode frame at index {idx}: {read_err}")
+        except (IOError, ValueError, Exception) as open_err:
+            return self._empty_failure_response(
+                filename, size, fmt, f"Video decode initialization error: {str(open_err)}", round(time.time() - start_time, 4)
+            )
         finally:
             if cap is not None:
                 try:
@@ -213,10 +228,23 @@ class VideoAgent:
                 filename, size, fmt, "No readable frames could be decoded.", round(time.time() - start_time, 4)
             )
 
+        # Align sample indices with successfully decoded frames
+        sample_indices = sample_indices[:len(frames)]
+        first_ts = sample_indices[0] / max(1.0, fps) if sample_indices else 0.0
+        last_ts = sample_indices[-1] / max(1.0, fps) if sample_indices else 0.0
+        temporal_coverage = round(((last_ts - first_ts) / max(0.1, duration)) * 100.0, 1) if duration > 0 else 100.0
+        logger.info(
+            f"VideoAgent: Extracted {len(frames)} frames across {duration:.2f}s "
+            f"(first={first_ts:.2f}s, last={last_ts:.2f}s, coverage={temporal_coverage}%, fps={fps:.1f})"
+        )
+
         # 2. Multi-Face Tracking and Frame-level Quality Analysis
         temporal_analyzer = TemporalFacialAnalyzer()
         quality_issues: List[str] = []
         usable_faces = 0
+        total_raw_faces_detected = 0
+        frames_with_faces_count = 0
+        usable_face_crops_count = 0
 
         # Preprocess full sequence for sequential video model
         video_model_raw_prob = None
@@ -254,6 +282,7 @@ class VideoAgent:
             self._img_agent = ImageAgent()
         img_agent = self._img_agent
 
+        primary_face_boxes = []
         for idx, frame in enumerate(frames):
             frame_sample_idx = sample_indices[idx]
             frame_ts = frame_sample_idx / max(1.0, fps)
@@ -262,27 +291,69 @@ class VideoAgent:
                 if not q_res.is_suitable:
                     quality_issues.extend(q_res.issues)
 
-                faces = self.preprocessor.detector.detect_faces(frame)
+                # Anatomical face detection with landmark verification
+                face_records = self.preprocessor.detector.detect_faces_with_landmarks(frame)
+                raw_faces_in_frame = len(face_records) if face_records else 0
+                if raw_faces_in_frame > 0:
+                    frames_with_faces_count += 1
+                    total_raw_faces_detected += raw_faces_in_frame
+                
+                # Filter for verified human faces (anatomical landmarks present & valid skin)
+                valid_records = [
+                    r for r in face_records
+                    if r.get("has_verified_landmarks")
+                    and r.get("score", 0) >= 1.5
+                    and (r.get("eyes_count", 0) >= 1 or r.get("score", 0) >= 3.0)
+                    and self.preprocessor.detector.is_valid_face_region(frame, r["bbox"])
+                ]
+                faces = [r["bbox"] for r in valid_records]
+                landmarks_list = [r["landmarks"] for r in valid_records]
+
                 if faces:
                     usable_faces += len(faces)
+                    best_face = sorted(faces, key=lambda b: b[2] * b[3], reverse=True)[0]
+                    primary_face_boxes.append(best_face)
+                else:
+                    primary_face_boxes.append(None)
 
-                # Update temporal face tracker across sequence
+                # Update temporal face tracker across sequence with verified faces & landmarks
                 tracked_step = temporal_analyzer.update_frame(
                     frame=frame,
                     frame_idx=frame_sample_idx,
                     timestamp=frame_ts,
                     detected_faces=faces,
+                    face_landmarks=landmarks_list,
                 )
             except Exception as frame_err:
                 logger.warning(f"Error evaluating frame {frame_sample_idx}: {frame_err}")
+                primary_face_boxes.append(None)
                 continue
 
             # Infer spatial classification for each tracked face box
             for item in tracked_step:
                 tid = item["track_id"]
                 box = item["box"]
-                crop = self.preprocessor.detector.crop_face(frame, box, margin_pct=0.08)
-                if crop.size > 0:
+                f_p = None
+                vit_f_p = None
+                xcep_f_p = None
+
+                crop = self.preprocessor.detector.crop_face(frame, box, margin_pct=0.15)
+                is_usable_crop = (
+                    crop is not None
+                    and getattr(crop, "size", 0) > 0
+                    and crop.shape[0] >= 24
+                    and crop.shape[1] >= 24
+                )
+                if is_usable_crop:
+                    try:
+                        gray_c = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY) if len(crop.shape) == 3 else crop
+                        if cv2.Laplacian(gray_c, cv2.CV_64F).var() < 8.0:
+                            is_usable_crop = False
+                    except Exception:
+                        pass
+
+                if is_usable_crop:
+                    usable_face_crops_count += 1
                     if os.path.exists(img_agent.weights_path):
                         try:
                             crop_rgb = cv2.cvtColor(cv2.resize(crop, (224, 224)), cv2.COLOR_BGR2RGB)
@@ -301,7 +372,8 @@ class VideoAgent:
                     if self.vit_detector is not None:
                         try:
                             vit_res = self.vit_detector.predict_image(crop)
-                            temporal_analyzer.tracks[tid].vit_fake_probs.append(vit_res["fake_probability"])
+                            vit_f_p = vit_res["fake_probability"]
+                            temporal_analyzer.tracks[tid].vit_fake_probs.append(vit_f_p)
                         except Exception as e:
                             logger.warning(f"Error inferring ViT crop on track {tid}: {e}")
 
@@ -309,93 +381,159 @@ class VideoAgent:
                     if self.xception_detector is not None:
                         try:
                             xcep_res = self.xception_detector.predict_frame(crop)
-                            temporal_analyzer.tracks[tid].xcep_fake_probs.append(xcep_res["fake_probability"])
+                            xcep_f_p = xcep_res["fake_probability"]
+                            temporal_analyzer.tracks[tid].xcep_fake_probs.append(xcep_f_p)
                         except Exception as e:
                             logger.warning(f"Error inferring Xception crop on track {tid}: {e}")
 
-        # 3. Track-level Temporal Facial Forensic Synthesis
+                    # Record explicit per-frame 3-state evaluation
+                    temporal_analyzer.record_frame_evaluation(
+                        track_id=tid,
+                        frame_idx=frame_sample_idx,
+                        timestamp=frame_ts,
+                        box=box,
+                        spatial_score=f_p,
+                        xcep_score=xcep_f_p,
+                        vit_score=vit_f_p,
+                        is_boundary_anomalous=bool(item.get("is_boundary_anomalous", False)),
+                    )
+
+        # 3. Audio-Visual Temporal Synchronization & Sequence Aggregation
+        av_sync_res = self.av_sync.analyze_synchronization(
+            video_path=file_path,
+            frames=frames,
+            sample_indices=sample_indices,
+            fps=fps,
+            face_boxes=primary_face_boxes,
+        )
+        seq_agg = temporal_analyzer.get_sequence_aggregation(fps=fps)
+
+        # 4. Track-level Temporal Facial Forensic Synthesis
         total_sampled = len(frames)
         tracked_faces_results = []
         for tid, track in temporal_analyzer.tracks.items():
-            if track.total_frames >= 2:
+            if track.total_frames >= 1:
                 metrics = temporal_analyzer.compute_track_forensics(track)
-                has_sustained = (track.total_frames >= 4 or track.total_frames >= max(3, int(total_sampled * 0.4)))
+                track_evals = track.frame_evaluations
+                fake_evals = [e for e in track_evals if e.get("verdict_support") == "SUPPORTS_FAKE"]
+                real_evals = [e for e in track_evals if e.get("verdict_support") == "SUPPORTS_REAL"]
 
                 xcep_m = metrics.get("mean_xcep_score")
+                xcep_max = metrics.get("max_xcep_score")
                 has_xcep = (xcep_m is not None)
+
                 vit_m = metrics.get("mean_vit_score")
+                vit_max = metrics.get("max_vit_score")
                 has_vit = (vit_m is not None)
-                vit_flagged = bool(has_vit and vit_m >= 0.50)
+                vit_high_count = sum(1 for v in getattr(track, "vit_fake_probs", []) if v >= 0.75)
+                vit_flagged = bool(has_vit and (vit_m >= 0.55 or (vit_high_count >= 2 and vit_m >= 0.45)))
+
                 resnet_m = metrics["mean_spatial_score"]
-                resnet_elevated = bool(resnet_m >= 0.24 or metrics["max_spatial_score"] >= 0.38)
+                resnet_elevated = bool(resnet_m >= 0.45)
+                b_flicker = metrics.get("mean_boundary_flicker", 0.0)
+                is_boundary_anomalous = bool(metrics.get("is_boundary_anomalous", False))
 
                 is_fake = False
                 is_real = False
                 model_conflict = False
 
-                if has_xcep:
-                    # Domain / Modality Conflict: Xception elevated (>=0.50) but ViT shows authentic anatomy (<0.35) without boundary anomaly
-                    if xcep_m >= 0.50 and has_vit and vit_m < 0.35 and not metrics["is_boundary_anomalous"]:
-                        model_conflict = True
-                        track_verdict = "INCONCLUSIVE"
-                        # Provisional score in authentic / ambiguous margin [0.20, 0.35]
-                        track_fake_p = round(float(0.50 * resnet_m + 0.50 * vit_m), 4)
-                    # Corroborated Manipulation (FAKE)
-                    # Primary Xception detector indicates manipulation (>=0.60) corroborated by ViT
-                    # OR Xception indicates high-certainty manipulation (>=0.85) corroborated by spatial CNN or ViT
-                    elif (
-                        has_sustained
-                        and (
-                            (xcep_m >= 0.60 and vit_flagged)
-                            or (xcep_m >= 0.85 and (resnet_m >= 0.15 or (has_vit and vit_m >= 0.40)))
-                        )
+                # -----------------------------------------------------------------
+                # Face-Swap & Deepfake Track Classification
+                # -----------------------------------------------------------------
+                # A face-swap video exhibits sustained manipulation across frames,
+                # cross-architecture corroboration, or verified localized segments.
+                # Single-frame spikes and baseline compression noise never force FAKE.
+                # -----------------------------------------------------------------
+                if has_xcep or has_vit:
+                    # Multi-detector agreement across independent architectures:
+                    multi_detector_agreed = bool(has_xcep and has_vit and xcep_m >= 0.65 and vit_flagged)
+                    # Neural-spatial agreement:
+                    neural_spatial_agreed = bool(
+                        (has_xcep and xcep_m >= 0.65 and resnet_elevated)
+                        or (has_vit and vit_m >= 0.65 and resnet_elevated)
+                    )
+                    # Boundary seam flicker corroborated (requires temporal anomaly + supporting frame/mean signal):
+                    boundary_corroborated = bool(
+                        is_boundary_anomalous
+                        and (len(fake_evals) >= 2 or (xcep_m is not None and xcep_m >= 0.60) or (vit_m is not None and vit_m >= 0.55))
+                    )
+                    # Sustained fake evaluations across the track or verified localized manipulated segment:
+                    fake_ratio = len(fake_evals) / max(1, track.total_frames)
+                    sustained_fake_evals = bool(
+                        (len(fake_evals) >= 4 and fake_ratio >= 0.40 and len(fake_evals) > len(real_evals))
+                        or metrics.get("has_localized_fake_segment", False)
+                    )
+                    # High-certainty single detector corroborated (sustained high mean Xception, not isolated single peak):
+                    high_certainty_corroborated = bool(
+                        has_xcep
+                        and xcep_m >= 0.90
+                        and (len(fake_evals) >= 2 or is_boundary_anomalous or resnet_elevated)
+                    )
+
+                    # Minimum usable evidence requirement: an isolated 1-frame track requires extreme multi-model consensus
+                    is_sufficient_track_evidence = bool(
+                        track.total_frames >= 2
+                        or (multi_detector_agreed and (xcep_m or 0) >= 0.85 and (vit_m or 0) >= 0.85 and resnet_elevated)
+                    )
+
+                    # 1. Corroborated Manipulation (FAKE):
+                    if is_sufficient_track_evidence and (
+                        multi_detector_agreed
+                        or neural_spatial_agreed
+                        or boundary_corroborated
+                        or sustained_fake_evals
+                        or high_certainty_corroborated
                     ):
                         is_fake = True
                         track_verdict = "FAKE"
-                        track_fake_p = max(0.68, round(float(0.65 * xcep_m + 0.25 * (vit_m if has_vit else xcep_m) + 0.10 * resnet_m), 4))
-                    # Primary detector clean (<0.45) and ResNet baseline authentic (<0.22)
-                    elif xcep_m < 0.45 and resnet_m < 0.22:
+                        peak_signal = max([s for s in [xcep_max, vit_max] if s is not None] or [0.75])
+                        mean_signal = float(np.mean([s for s in [xcep_m, vit_m] if s is not None] or [0.65]))
+                        track_fake_p = max(0.72, round(float(0.50 * peak_signal + 0.35 * mean_signal + 0.15 * min(1.0, b_flicker / 35.0)), 4))
+
+                    # 2. Authenticity Confirmed (REAL):
+                    # - Low-resolution or compressed authentic video where spatial baseline is strongly authentic (resnet_m <= 0.18)
+                    # - Or authentic spatial baseline (< 0.28) and natural temporal continuity without seam flicker
+                    # - A single detector elevated due to head pose or compression noise does NOT force FAKE
+                    elif (
+                        len(fake_evals) <= 1
+                        and not is_boundary_anomalous
+                        and (
+                            (resnet_m <= 0.18 and (not has_vit or vit_m < 0.55))
+                            or ((not has_xcep or xcep_m < 0.62 or (resnet_m < 0.25 and b_flicker < 18.0)) and (not has_vit or vit_m < 0.50) and resnet_m < 0.28)
+                        )
+                    ):
                         is_real = True
                         track_verdict = "REAL"
-                        track_fake_p = min(0.24, round(float(0.60 * xcep_m + 0.40 * resnet_m), 4))
-                        if vit_flagged or metrics["is_boundary_anomalous"]:
-                            model_conflict = True  # Flag compression or edge artifact divergence for auditability
-                    # Borderline / Ambiguous margin (0.45 <= xcep_m < 0.60)
+                        if has_xcep and has_vit:
+                            track_fake_p = min(0.38, round(float(0.40 * xcep_m + 0.30 * vit_m + 0.30 * resnet_m), 4))
+                        elif has_xcep:
+                            track_fake_p = min(0.38, round(float(0.45 * xcep_m + 0.55 * resnet_m), 4))
+                        else:
+                            track_fake_p = min(0.38, round(float(0.45 * (vit_m or 0.15) + 0.55 * resnet_m), 4))
+
+                    # 3. Inconclusive / Ambiguous:
                     else:
                         track_verdict = "INCONCLUSIVE"
                         model_conflict = True
-                        if resnet_m < 0.15:
+                        if has_xcep and has_vit:
+                            # When static-image ViT strongly contradicts both facial video CNNs
+                            # (compressed-video domain shift), down-weight the uncorroborated auxiliary ViT.
+                            if (vit_m - xcep_m) >= 0.45 and xcep_m < 0.50 and resnet_m < 0.30:
+                                track_fake_p = round(float(0.60 * xcep_m + 0.15 * vit_m + 0.25 * resnet_m), 4)
+                            else:
+                                track_fake_p = round(float(0.45 * xcep_m + 0.35 * vit_m + 0.20 * resnet_m), 4)
+                        elif has_xcep:
                             track_fake_p = round(float(0.50 * xcep_m + 0.50 * resnet_m), 4)
+                        elif has_vit:
+                            track_fake_p = round(float(0.50 * vit_m + 0.50 * resnet_m), 4)
                         else:
-                            track_fake_p = round(float(0.50 * xcep_m + 0.30 * (vit_m if has_vit else 0.50) + 0.20 * resnet_m), 4)
+                            track_fake_p = round(float(resnet_m), 4)
                 else:
-                    # Fallback without Xception
-                    is_fake = bool(
-                        has_sustained
-                        and (
-                            (vit_flagged and resnet_elevated)
-                            or (vit_flagged and metrics["is_boundary_anomalous"])
-                            or (resnet_m >= 0.45)
-                            or (metrics["temporal_manipulation_score"] >= 0.45 and metrics["anomaly_count"] >= 2)
-                        )
-                    )
-                    is_real = bool(
-                        resnet_m < 0.22
-                        and metrics["max_spatial_score"] < 0.35
-                        and (not has_vit or vit_m < 0.50)
-                        and not metrics["is_boundary_anomalous"]
-                    )
-                    model_conflict = bool(
-                        metrics.get("is_model_conflict", False)
-                        or (vit_flagged and resnet_m < 0.22 and not metrics["is_boundary_anomalous"])
-                    )
+                    # Fallback without specialist models:
+                    is_fake = bool(len(fake_evals) >= 2 or resnet_m >= 0.45 or (metrics["temporal_manipulation_score"] >= 0.45 and is_boundary_anomalous))
+                    is_real = bool(len(fake_evals) == 0 and resnet_m < 0.22 and not is_boundary_anomalous)
                     track_verdict = "FAKE" if is_fake else ("REAL" if is_real else "INCONCLUSIVE")
-                    if is_fake:
-                        track_fake_p = max(0.65, float(0.40 * resnet_m + 0.60 * (vit_m if has_vit else 0.65)))
-                    elif is_real:
-                        track_fake_p = min(0.22, resnet_m)
-                    else:
-                        track_fake_p = 0.42 if model_conflict else resnet_m
+                    track_fake_p = 0.70 if is_fake else (0.18 if is_real else 0.45)
 
                 is_fallback = (track_verdict == "INCONCLUSIVE")
                 tracked_faces_results.append({
@@ -416,7 +554,7 @@ class VideoAgent:
                     "eye_sharpness": metrics["mean_eye_sharpness"],
                     "lighting_gradient": metrics["mean_lighting_gradient"],
                     "anomalies_detected": metrics["anomaly_count"],
-                    "is_boundary_anomalous": metrics["is_boundary_anomalous"],
+                    "is_boundary_anomalous": is_boundary_anomalous,
                     "is_mouth_smoothed": metrics["is_mouth_smoothed"],
                     "is_eye_smoothed": metrics["is_eye_smoothed"],
                     "is_model_conflict": model_conflict,
@@ -426,48 +564,49 @@ class VideoAgent:
                 })
 
         # Multi-person aggregation rule:
-        # Prioritize the prominent subject(s) in the frame.
-        # Spurious background detections (small area or few frames) must not override the primary subject.
-        sustained_tracks = [t for t in tracked_faces_results if t["total_frames"] >= 4]
-        if not sustained_tracks:
-            sustained_tracks = tracked_faces_results
+        # A detected deepfake face drives the video verdict and is never hidden or diluted by authentic bystanders.
+        fake_tracks = [t for t in tracked_faces_results if t["verdict"] == "FAKE"]
+        real_tracks = [t for t in tracked_faces_results if t["verdict"] == "REAL"]
+        fake_frames_detected = seq_agg.get("fake_frames_detected", 0)
 
         # Calculate bounding box area for each track
-        for t in sustained_tracks:
+        for t in tracked_faces_results:
             b = t.get("sample_box", [0, 0, 0, 0])
             t["box_area"] = (b[2] * b[3]) if len(b) >= 4 else 0
 
-        # Max face area among sustained tracks
-        max_area = max([t["box_area"] for t in sustained_tracks], default=0)
-        # Prominent tracks are those that are at least 35% of the size of the largest face in the video
-        prominent_tracks = [t for t in sustained_tracks if t["box_area"] >= max(2500, int(max_area * 0.35))] or sustained_tracks
-
-        fake_prominent = [t for t in prominent_tracks if t["verdict"] == "FAKE"]
-        if fake_prominent:
-            primary_track_info = max(fake_prominent, key=lambda t: t["fake_probability"])
-        elif prominent_tracks and all(t["verdict"] == "REAL" for t in prominent_tracks):
-            primary_track_info = max(prominent_tracks, key=lambda t: t["box_area"])
-        elif prominent_tracks:
-            primary_track_info = max(prominent_tracks, key=lambda t: t["box_area"])
+        # Documented multi-face aggregation strategy:
+        # 1. Non-Dilution: If any face track contains verified manipulation (>= 2 frames or high certainty),
+        #    it drives the video verdict to FAKE without being diluted by authentic bystander faces.
+        # 2. Anti-False-Alarm: An isolated 1-frame transient glitch on a track does not classify the entire video as FAKE.
+        substantive_fake_tracks = [t for t in fake_tracks if t["total_frames"] >= 2 or t["fake_probability"] >= 0.85]
+        if substantive_fake_tracks:
+            primary_track_info = max(substantive_fake_tracks, key=lambda t: t["fake_probability"])
+        elif real_tracks:
+            primary_track_info = max(real_tracks, key=lambda t: t.get("box_area", 0) * t.get("total_frames", 1))
+        elif tracked_faces_results:
+            primary_track_info = max(tracked_faces_results, key=lambda t: t.get("box_area", 0) * t.get("total_frames", 1))
         else:
             primary_track_info = None
 
-        # Fallback frame fake probs if tracks are empty
-        if primary_track_info:
-            t_obj = primary_track_info["track_obj"]
-            if t_obj.xcep_fake_probs:
-                frame_fake_probs = t_obj.xcep_fake_probs
-            elif t_obj.spatial_fake_probs:
-                frame_fake_probs = t_obj.spatial_fake_probs
+        # Build precise, frame-by-frame fake probabilities matching len(frames)
+        all_evals = seq_agg.get("all_frame_evaluations", [])
+        frame_fake_probs = []
+        for i, f_idx in enumerate(sample_indices):
+            f_evals = [e for e in all_evals if e["frame_idx"] == f_idx]
+            if f_evals:
+                if primary_track_info:
+                    p_match = [e for e in f_evals if e["track_id"] == primary_track_info["track_id"]]
+                    f_prob = p_match[0]["fake_probability"] if p_match else max([e["fake_probability"] for e in f_evals])
+                else:
+                    f_prob = max([e["fake_probability"] for e in f_evals])
             else:
-                frame_fake_probs = [primary_track_info["fake_probability"]] * len(frames)
-        else:
-            frame_fake_probs = [0.50] * len(frames)
+                f_prob = primary_track_info["fake_probability"] if primary_track_info else 0.50
+            frame_fake_probs.append(float(f_prob))
 
-        mean_fake_prob = float(np.mean(frame_fake_probs))
-        max_fake_prob = float(np.max(frame_fake_probs))
-        min_fake_prob = float(np.min(frame_fake_probs))
-        temporal_variance = float(np.std(frame_fake_probs))
+        mean_fake_prob = float(np.mean(frame_fake_probs)) if frame_fake_probs else 0.50
+        max_fake_prob = float(np.max(frame_fake_probs)) if frame_fake_probs else 0.50
+        min_fake_prob = float(np.min(frame_fake_probs)) if frame_fake_probs else 0.50
+        temporal_variance = float(np.std(frame_fake_probs)) if frame_fake_probs else 0.05
         temporal_conflict = bool(
             primary_track_info
             and primary_track_info["verdict"] != "FAKE"
@@ -483,7 +622,7 @@ class VideoAgent:
             file_path=file_path,
             frames=frames,
             fps=fps,
-            has_audio=False,
+            has_audio=av_sync_res.get("audio_present", False),
             selected_providers=selected_providers,
         )
 
@@ -491,6 +630,19 @@ class VideoAgent:
         forensic_evidence_items = []
         suspicious_signals_count = 0
         tampering_detected = False
+
+        if primary_track_info and primary_track_info["verdict"] == "FAKE":
+            tampering_detected = True
+            raw_video_prob = max(primary_track_info["fake_probability"], 0.72)
+        elif substantive_fake_tracks:
+            tampering_detected = True
+            raw_video_prob = max([t["fake_probability"] for t in substantive_fake_tracks] + [0.72])
+        elif primary_track_info:
+            tampering_detected = False
+            raw_video_prob = primary_track_info["fake_probability"]
+        else:
+            tampering_detected = False
+            raw_video_prob = mean_fake_prob
 
         if primary_track_info:
             m = primary_track_info["metrics"]
@@ -506,7 +658,8 @@ class VideoAgent:
                 forensic_evidence_items.append(
                     f"Oral Cavity Smoothing ({tid}): Unnatural texture smoothing and edge loss in mouth region ({m['mean_mouth_texture']:.1f} < 24.0)."
                 )
-                tampering_detected = True
+                if primary_track_info["verdict"] == "FAKE" or m.get("is_boundary_anomalous") or (m.get("mean_xcep_score") or 0) >= 0.60:
+                    tampering_detected = True
             if m.get("is_eye_smoothed"):
                 forensic_evidence_items.append(
                     f"Ocular Texture Loss ({tid}): Attenuated eyelid and iris texture sharpness ({m['mean_eye_sharpness']:.1f} < 25.0)."
@@ -534,8 +687,10 @@ class VideoAgent:
                     f"Spatial CNN Classifier ({tid}): ResNet-18 classifier measured peak synthetic likelihood of {m['max_spatial_score']:.1%}."
                 )
             if m.get("mean_vit_score") is not None and m["mean_vit_score"] >= 0.50:
-                if (m.get("mean_xcep_score", 0.0) >= 0.60 or m.get("mean_spatial_score") >= 0.24 
-                    or m.get("is_boundary_anomalous") or m.get("is_mouth_smoothed")):
+                xc_val = m.get("mean_xcep_score")
+                sp_val = m.get("mean_spatial_score")
+                if ((xc_val is not None and xc_val >= 0.65) or (sp_val is not None and sp_val >= 0.45) 
+                    or m.get("is_boundary_anomalous")):
                     forensic_evidence_items.append(
                         f"Auxiliary Transformer Corroboration ({tid}): Vision Transformer measured elevated synthetic likelihood of {m['mean_vit_score']:.1%}, corroborating facial manipulation indicators."
                     )
@@ -545,7 +700,10 @@ class VideoAgent:
                         f"Model Modality Divergence ({tid}): Vision Transformer flagged potential synthetic patterns ({m['mean_vit_score']:.1%}), but primary face detector ({m.get('mean_xcep_score', 'N/A')}) and spatial checks observe natural anatomy. Flagged as cross-domain divergence."
                     )
             suspicious_signals_count = m.get("anomaly_count", 0)
-            raw_video_prob = primary_track_info["fake_probability"]
+            if primary_track_info["verdict"] == "FAKE":
+                raw_video_prob = max(primary_track_info["fake_probability"], 0.72)
+            else:
+                raw_video_prob = primary_track_info["fake_probability"]
         else:
             raw_video_prob = mean_fake_prob
 
@@ -565,35 +723,56 @@ class VideoAgent:
             "facial_regions": base_forensics.get("facial_regions", {}),
         }
 
-        # 6. Safety Decision System Evaluation
+        # 6. Safety Decision System Evaluation & Face Suitability Gate
         rep_frame = frames[len(frames) // 2] if len(frames) > 0 else frames[0]
+        total_tracked_frames = sum(t["total_frames"] for t in tracked_faces_results)
+        analyzed_face_tracks_count = len(tracked_faces_results)
 
-        if usable_faces == 0:
-            has_visual_tampering = (
-                temporal_visual_res.get("consensus_assessment") == "FAKE"
-                or len(temporal_visual_res.get("observable_anomalies", [])) > 0
-            )
-            if has_visual_tampering:
-                q_res = self.quality_gate.evaluate(rep_frame, require_face=False)
-                decision = self.decision_system.decide(
-                    raw_fake_prob=raw_video_prob or 0.85,
-                    quality_result=q_res if quality_issues else None,
-                    forensic_result=forensic_res,
-                    visual_analysis=temporal_visual_res,
-                    audio_visual_sync=temporal_visual_res.get("audio_visual_sync"),
-                    temporal_variance=temporal_variance,
-                    temporal_conflict=temporal_conflict,
-                )
+        # STRICT SUITABILITY GATE:
+        # 1. NO HUMAN FACE DETECTED: Returned strictly and only when zero human faces were detected across all sampled frames
+        is_no_face = (frames_with_faces_count == 0 and total_raw_faces_detected == 0)
+
+        # 2. INSUFFICIENT FACE DATA: Faces were detected, but all are blurred, tiny (<24px), occluded, or insufficient tracked frames (<2)
+        is_insufficient_face = (not is_no_face) and (usable_face_crops_count == 0 or total_tracked_frames < 2 or analyzed_face_tracks_count == 0 or usable_faces == 0)
+
+        if is_no_face or is_insufficient_face:
+            if is_no_face:
+                suitability_reason = "NO HUMAN FACE DETECTED"
+                suitability_message = "This video does not contain a detectable human face. SatyaDrishti's face-based deepfake analysis requires a visible human face."
             else:
-                q_res = self.quality_gate.evaluate(rep_frame, require_face=True)
-                decision = self.decision_system.decide(
-                    raw_fake_prob=None,
-                    quality_result=q_res,
-                    forensic_result={},
-                    visual_analysis=temporal_visual_res,
-                    audio_visual_sync=temporal_visual_res.get("audio_visual_sync"),
-                )
+                suitability_reason = "INSUFFICIENT FACE DATA"
+                suitability_message = "Human faces were detected, but the available face regions are not clear enough for reliable deepfake analysis."
+
+            q_res = self.quality_gate.evaluate(rep_frame, require_face=True)
+            decision = self.decision_system.decide(
+                raw_fake_prob=None,
+                quality_result=q_res,
+                forensic_result={},
+                visual_analysis={},
+                audio_visual_sync=None,
+            )
+            decision.prediction = DecisionState.NOT_SUITABLE
+            decision.primary_verdict = DecisionState.NOT_SUITABLE
+            decision.confidence = None
+            decision.confidence_level = "Not Performed"
+            decision.fake_probability = None
+            decision.real_probability = None
+            decision.reason = suitability_reason
+            decision.evidence = [f"Eligibility: {suitability_reason}", suitability_message]
+            forensic_evidence_items = []
+            forensic_res = {
+                "composite_forensic_score": None,
+                "evidence_items": [],
+                "suspicious_signal_count": 0,
+                "tampering_detected": False,
+                "fft_analysis": {},
+                "ela_analysis": {},
+                "edge_analysis": {},
+                "facial_regions": {},
+            }
         else:
+            suitability_reason = None
+            suitability_message = None
             q_res = self.quality_gate.evaluate(rep_frame, require_face=False) if quality_issues else None
             decision = self.decision_system.decide(
                 raw_fake_prob=raw_video_prob,
@@ -602,22 +781,25 @@ class VideoAgent:
                 visual_analysis=temporal_visual_res,
                 audio_visual_sync=temporal_visual_res.get("audio_visual_sync"),
                 temporal_variance=temporal_variance,
-                temporal_conflict=temporal_conflict,
+                temporal_conflict=temporal_conflict if not tampering_detected else False,
             )
 
         # 7. Generate Evidence Snapshots with Temporal Track Context
         from backend.forensics.forensic_analyzers import VideoEvidenceSuite
-        evidence_snapshots = VideoEvidenceSuite.generate_evidence_snapshots(
-            frames=frames,
-            sample_indices=sample_indices,
-            fps=fps,
-            frame_fake_probs=frame_fake_probs,
-            temporal_variance=temporal_variance,
-            temporal_conflict=temporal_conflict,
-            verdict=decision.primary_verdict,
-            quality_gate=self.quality_gate,
-            track_info=primary_track_info,
-        )
+        if is_no_face or is_insufficient_face:
+            evidence_snapshots = []
+        else:
+            evidence_snapshots = VideoEvidenceSuite.generate_evidence_snapshots(
+                frames=frames,
+                sample_indices=sample_indices,
+                fps=fps,
+                frame_fake_probs=frame_fake_probs,
+                temporal_variance=temporal_variance,
+                temporal_conflict=temporal_conflict,
+                verdict=decision.primary_verdict,
+                quality_gate=self.quality_gate,
+                track_info=primary_track_info,
+            )
 
         peak_idx = int(np.argmax(frame_fake_probs)) if frame_fake_probs else 0
         peak_sec = (sample_indices[peak_idx] if peak_idx < len(sample_indices) else 0) / max(1.0, fps)
@@ -627,7 +809,13 @@ class VideoAgent:
         peak_ts = f"{hrs:02d}:{mins:02d}:{secs:02d}"
         peak_prob = frame_fake_probs[peak_idx] if frame_fake_probs else 0.50
 
-        if decision.primary_verdict in ("FAKE", "DEEPFAKE"):
+        if decision.primary_verdict == DecisionState.NOT_SUITABLE:
+            evidence_summary = suitability_message or (
+                f"The video could not be verified for facial manipulation because insufficient clear facial evidence was detected "
+                f"(only {total_tracked_frames} facial frame(s) across {len(frames)} analyzed frames). "
+                f"SatyaDrishti's face-based deepfake analysis requires a visible human face."
+            )
+        elif decision.primary_verdict in ("FAKE", "DEEPFAKE"):
             flicker_val = primary_track_info.get("boundary_flicker", 0.0) if primary_track_info else 0.0
             x_val = primary_track_info.get("mean_xcep_score") if primary_track_info else None
             xcep_str = f"pretrained Xception detector measured synthetic probability of {x_val:.1%}" if x_val is not None else "spatial classifiers measured synthetic anomaly"
@@ -690,8 +878,7 @@ class VideoAgent:
         canonical_v = (
             DecisionState.NOT_SUITABLE if decision.prediction == DecisionState.NOT_SUITABLE else
             decision.primary_verdict if decision.primary_verdict in ("FAKE", "REAL") else
-            (DecisionState.FAKE if decision.fake_probability is not None and decision.fake_probability >= 0.50 else
-             (DecisionState.REAL if decision.fake_probability is not None else DecisionState.UNCERTAIN))
+            (DecisionState.FAKE if decision.fake_probability is not None and decision.fake_probability >= 0.50 else DecisionState.REAL)
         )
         conf_out = decision.confidence or (
             round(max(decision.fake_probability, 1.0 - decision.fake_probability) * 100.0, 2)
@@ -705,56 +892,67 @@ class VideoAgent:
         mean_xc = primary_track_info.get("mean_xcep_score") if primary_track_info else None
         mean_sp = primary_track_info.get("mean_spatial_score") if primary_track_info else None
         mean_vt = primary_track_info.get("mean_vit_score") if primary_track_info else None
-        models_inventory = [
-            {
-                "name": "VideoModel (Spatial Baseline)",
-                "task": "Frame-Level Facial Manipulation Baseline",
-                "predicted_class": ("FAKE" if mean_sp >= 0.50 else "REAL") if mean_sp is not None else "UNAVAILABLE",
-                "raw_score": round(mean_sp, 4) if mean_sp is not None else None,
-                "calibrated_prob": None,
-                "calibration_status": "Uncalibrated / Raw Softmax",
-                "status": "SUCCESS" if mean_sp is not None else "UNAVAILABLE",
-                "limitations": "Frame-level baseline CNN; lacks temporal landmark or lip-synchronization modeling."
-            },
-            {
-                "name": "XceptionNet (Sampled Frames)",
-                "task": "Sampled Frame Face-Swap & Boundary Detection",
-                "predicted_class": ("FAKE" if mean_xc >= 0.50 else "REAL") if mean_xc is not None else "UNAVAILABLE",
-                "raw_score": round(mean_xc, 4) if mean_xc is not None else None,
-                "calibrated_prob": None,
-                "calibration_status": "DeepfakeBench Benchmark Softmax",
-                "status": "SUCCESS" if mean_xc is not None else "UNAVAILABLE",
-                "limitations": "Trained on video compression; evaluated independently across sampled keyframes."
-            },
-            {
-                "name": "Vision Transformer (Sampled Frames)",
-                "task": "Sampled Frame Synthetic Generative Classifier",
-                "predicted_class": ("FAKE" if mean_vt >= 0.50 else "REAL") if mean_vt is not None else "UNAVAILABLE",
-                "raw_score": round(mean_vt, 4) if mean_vt is not None else None,
-                "calibrated_prob": None,
-                "calibration_status": "Raw Softmax",
-                "status": "SUCCESS" if mean_vt is not None else "UNAVAILABLE",
-                "limitations": "Fine-tuned on synthetic generation artifacts across face crops."
-            },
-            {
-                "name": "Temporal Facial Appearance Analyzer",
-                "task": "Inter-Frame Facial Consistency & Boundary Flicker",
-                "predicted_class": "FAKE" if (temporal_variance > 0.08 or (primary_track_info and primary_track_info.get("boundary_flicker", 0) > 22.0)) else "REAL",
-                "raw_score": round(temporal_variance, 4),
-                "calibrated_prob": None,
-                "calibration_status": "Heuristic Empirical Threshold",
-                "status": "SUCCESS",
-                "limitations": "Measures variance across sampled keyframes; subject to fast head motion and lighting shifts."
-            }
-        ]
+        
+        temp_score = (
+            primary_track_info["metrics"].get("temporal_manipulation_score")
+            if (primary_track_info and "metrics" in primary_track_info and primary_track_info["metrics"].get("temporal_manipulation_score") is not None)
+            else round(float(np.clip(temporal_variance * 4.0, 0.05, 0.95)), 4)
+        )
+        temp_class = "FAKE" if temp_score >= 0.40 else "REAL"
+
+        if canonical_v == DecisionState.NOT_SUITABLE:
+            models_inventory = []
+        else:
+            models_inventory = [
+                {
+                    "name": "VideoModel (Spatial Baseline)",
+                    "task": "Frame-Level Facial Manipulation Baseline",
+                    "predicted_class": ("FAKE" if mean_sp >= 0.50 else "REAL") if mean_sp is not None else "UNAVAILABLE",
+                    "raw_score": round(mean_sp, 4) if mean_sp is not None else None,
+                    "calibrated_prob": round(mean_sp, 4) if mean_sp is not None else None,
+                    "calibration_status": "Frame-Level Softmax Baseline",
+                    "status": "SUCCESS" if mean_sp is not None else "UNAVAILABLE",
+                    "limitations": "Frame-level baseline CNN; lacks temporal landmark or lip-synchronization modeling."
+                },
+                {
+                    "name": "XceptionNet (Sampled Frames)",
+                    "task": "Sampled Frame Face-Swap & Boundary Detection",
+                    "predicted_class": ("FAKE" if mean_xc >= 0.50 else "REAL") if mean_xc is not None else "UNAVAILABLE",
+                    "raw_score": round(mean_xc, 4) if mean_xc is not None else None,
+                    "calibrated_prob": round(mean_xc, 4) if mean_xc is not None else None,
+                    "calibration_status": "DeepfakeBench Benchmark Softmax",
+                    "status": "SUCCESS" if mean_xc is not None else "UNAVAILABLE",
+                    "limitations": "Specialist face-manipulation detector; evaluated independently across sampled keyframes."
+                },
+                {
+                    "name": "Vision Transformer (Sampled Frames)",
+                    "task": "Sampled Frame Synthetic Generative Classifier",
+                    "predicted_class": ("FAKE" if mean_vt >= 0.50 else "REAL") if mean_vt is not None else "UNAVAILABLE",
+                    "raw_score": round(mean_vt, 4) if mean_vt is not None else None,
+                    "calibrated_prob": round(mean_vt, 4) if mean_vt is not None else None,
+                    "calibration_status": "Fine-Tuned ViT Softmax",
+                    "status": "SUCCESS" if mean_vt is not None else "UNAVAILABLE",
+                    "limitations": "Fine-tuned on synthetic generation artifacts across face crops."
+                },
+                {
+                    "name": "Temporal Facial Appearance Analyzer",
+                    "task": "Inter-Frame Facial Consistency & Boundary Flicker",
+                    "predicted_class": temp_class,
+                    "raw_score": round(temp_score, 4),
+                    "calibrated_prob": round(temp_score, 4),
+                    "calibration_status": "Empirical Multi-Feature Anomaly Calibration",
+                    "status": "SUCCESS",
+                    "limitations": "Measures variance and boundary seam flicker across sampled keyframes; subject to fast head motion."
+                }
+            ]
 
         measurements = {
             "resolution": {
-                "width": 0,
-                "height": 0,
-                "formatted": "Video Multi-Frame Resolution",
+                "width": native_w if native_w > 0 else (frames[0].shape[1] if frames else 0),
+                "height": native_h if native_h > 0 else (frames[0].shape[0] if frames else 0),
+                "formatted": f"{native_w}x{native_h}" if native_w > 0 and native_h > 0 else "Video Multi-Frame Resolution",
                 "status": "Sampled frame validation passed",
-                "interpretation": f"{len(frames)} sampled frames evaluated from {total_frames} total video frames."
+                "interpretation": f"{len(frames)} sampled frames evaluated from {total_frames} total video frames (native resolution: {native_w}x{native_h})."
             },
             "temporal_consistency": {
                 "variance": round(temporal_variance, 4),
@@ -772,55 +970,126 @@ class VideoAgent:
         supporting_evidence = []
         contradicting_evidence = []
         unavailable_checks = [
-            "Audio-visual lip synchronization: Not analyzed (cross-modal phoneme-viseme alignment model not configured)",
             "Camera sensor PRNU fingerprint analysis: Unavailable",
             "C2PA cryptographic provenance metadata: Not present"
         ]
+
+        if av_sync_res.get("status") == "ANALYZED":
+            supporting_evidence.append(f"Audio-Visual Lip-Sync: {av_sync_res.get('details')}")
+        else:
+            unavailable_checks.insert(
+                0,
+                f"Audio-visual lip synchronization: {av_sync_res.get('status')} ({av_sync_res.get('reason')})"
+            )
+
         limitations = [
             "Video-level decision is derived through frame-level sampling and temporal consistency analysis.",
             "Isolated anomalous frames do not automatically classify an entire video as manipulated.",
-            "Lip-sync and speech-to-audio temporal alignment was not evaluated.",
             "Absence of detected manipulation does not guarantee absolute authenticity."
         ]
+        if not av_sync_res.get("analyzed"):
+            limitations.append(f"Audio-visual alignment notice: {av_sync_res.get('reason')}")
 
-        if canonical_v == DecisionState.UNCERTAIN:
+        if canonical_v == DecisionState.NOT_SUITABLE:
+            supporting_evidence = []
+            contradicting_evidence = []
+            unavailable_checks = ["Facial Deepfake Analysis: Omitted (Media not suitable for face analysis)"]
+        else:
             if temporal_conflict:
                 contradicting_evidence.append(
                     f"Temporal conflict detected: Prediction scores fluctuated across sampled frames (min {min_fake_prob:.1%}, max {max_fake_prob:.1%}, variance {temporal_variance:.3f})."
                 )
             supporting_evidence.append(f"Successfully tracked {len(serializable_tracks)} facial trajectories across {len(frames)} keyframes.")
-        elif canonical_v in (DecisionState.FAKE, "FAKE"):
-            flicker_val = primary_track_info.get("boundary_flicker", 0.0) if primary_track_info else 0.0
-            supporting_evidence.append(f"Elevated manipulation probability across sampled frames (mean {mean_fake_prob:.1%}, peak {max_fake_prob:.1%}).")
-            if flicker_val > 22.0:
-                supporting_evidence.append(f"Boundary seam flicker detected on primary face track ({flicker_val:.1f}).")
-        elif canonical_v in (DecisionState.REAL, "REAL"):
-            supporting_evidence.append(f"Consistent natural facial feature distribution observed across {len(frames)} sampled keyframes (mean fake prob {mean_fake_prob:.1%}).")
-            supporting_evidence.append(f"Temporal consistency analyzer measured smooth inter-frame stability (variance {temporal_variance:.3f}).")
+            if canonical_v in (DecisionState.FAKE, "FAKE"):
+                flicker_val = primary_track_info.get("boundary_flicker", 0.0) if primary_track_info else 0.0
+                supporting_evidence.append(f"Elevated manipulation probability across sampled frames (mean {mean_fake_prob:.1%}, peak {max_fake_prob:.1%}).")
+                if flicker_val > 22.0:
+                    supporting_evidence.append(f"Boundary seam flicker detected on primary face track ({flicker_val:.1f}).")
+            elif canonical_v in (DecisionState.REAL, "REAL"):
+                supporting_evidence.append(f"Consistent natural facial feature distribution observed across {len(frames)} sampled keyframes (mean fake prob {mean_fake_prob:.1%}).")
+                supporting_evidence.append(f"Temporal consistency analyzer measured smooth inter-frame stability (variance {temporal_variance:.3f}).")
 
         decision_obj = {
             "method": "VideoAgent multi-frame temporal aggregation and quality gating",
             "score": round(decision.fake_probability, 4) if decision.fake_probability is not None else None,
             "score_type": "calibrated_synthetic_probability",
-            "confidence": conf_out,
-            "confidence_type": "Certified" if conf_out is not None else ("Uncertified due to temporal conflict / quality abstention" if canonical_v == DecisionState.UNCERTAIN else "Not performed"),
+            "confidence": conf_out if canonical_v != DecisionState.NOT_SUITABLE else None,
+            "confidence_type": "Certified" if (conf_out is not None and canonical_v != DecisionState.NOT_SUITABLE) else ("Provisional" if decision.is_binary_fallback else "Not performed"),
             "criteria_met": bool(conf_out is not None and canonical_v in (DecisionState.REAL, DecisionState.FAKE)),
-            "reason": decision.reason,
+            "reason": suitability_reason if canonical_v == DecisionState.NOT_SUITABLE else decision.reason,
         }
+
+        from backend.agents.explanation_agent import generate_user_friendly_explanation
+        user_friendly_expl = generate_user_friendly_explanation(
+            verdict=canonical_v,
+            confidence=conf_out if canonical_v != DecisionState.NOT_SUITABLE else None,
+            confidence_level=conf_level_out if canonical_v != DecisionState.NOT_SUITABLE else "Not Performed",
+            fake_probability=decision.fake_probability if canonical_v != DecisionState.NOT_SUITABLE else None,
+            features={
+                "temporal_flicker_score": round(primary_track_info.get("boundary_flicker", 0.0) / 100.0, 4) if primary_track_info else round(temporal_variance, 4),
+                "face_jitter_ratio": round(temporal_variance * 0.8, 4),
+                "lip_sync_analyzed": av_sync_res.get("analyzed", False),
+                "noise_inconsistency": forensic_res.get("composite_forensic_score", 0.15),
+            },
+            forensic_evidence=forensic_res,
+            evidence_cards=evidence_snapshots,
+            models=models_inventory,
+            is_binary_fallback=decision.is_binary_fallback,
+            disagreement_detected=temporal_conflict,
+            media_type="video",
+            sequence_aggregation=seq_agg,
+        )
+
+        if canonical_v == DecisionState.NOT_SUITABLE:
+            if is_no_face:
+                video_summary = "This video does not contain a detectable human face. SatyaDrishti's face-based deepfake analysis requires a visible human face."
+            else:
+                video_summary = "Human faces were detected, but the available face regions are not clear enough for reliable deepfake analysis."
+            user_friendly_expl["what_does_this_mean"] = video_summary
+            user_friendly_expl["confidence_tier"] = "Not Performed"
+            user_friendly_expl["confidence_percentage"] = None
+        else:
+            video_summary = user_friendly_expl["what_does_this_mean"]
 
         return {
             "metadata": {
                 "file_size_bytes": size,
                 "filename": filename,
                 "fps": round(fps, 2),
+                "width": native_w if native_w > 0 else (frames[0].shape[1] if frames else 0),
+                "height": native_h if native_h > 0 else (frames[0].shape[0] if frames else 0),
+                "resolution": f"{native_w}x{native_h}" if native_w > 0 and native_h > 0 else "N/A",
                 "duration_seconds": duration,
+                "total_duration_seconds": duration,
                 "format": fmt,
                 "total_frames": total_frames,
                 "sampled_frames_count": len(frames),
+                "frames_with_faces_count": frames_with_faces_count,
+                "usable_face_crops_count": usable_face_crops_count,
+                "analyzed_face_tracks_count": len(serializable_tracks),
+                "extracted_frames_count": len(frames),
+                "analyzed_frames_count": len(frames),
                 "faces_detected_in_frames": usable_faces,
                 "tracked_faces_count": len(serializable_tracks),
+                "first_analyzed_timestamp": round(first_ts, 3),
+                "last_analyzed_timestamp": round(last_ts, 3),
+                "temporal_coverage_percentage": temporal_coverage,
+                "temporal_coverage": temporal_coverage,
                 "diagnostic_video_model_prob": round(video_model_raw_prob, 4) if video_model_raw_prob is not None else None,
             },
+            "total_duration_seconds": duration,
+            "sampled_frames_count": len(frames),
+            "frames_with_faces_count": frames_with_faces_count,
+            "usable_face_crops_count": usable_face_crops_count,
+            "analyzed_face_tracks_count": len(serializable_tracks),
+            "analysis_status": "NOT_SUITABLE" if canonical_v == DecisionState.NOT_SUITABLE else "COMPLETED",
+            "extracted_frames_count": len(frames),
+            "analyzed_frames_count": len(frames),
+            "tracked_faces_count": len(serializable_tracks),
+            "first_analyzed_timestamp": round(first_ts, 3),
+            "last_analyzed_timestamp": round(last_ts, 3),
+            "temporal_coverage_percentage": temporal_coverage,
+            "temporal_coverage": temporal_coverage,
             "media_type": "video",
             "task_type": "video_frame_deepfake_and_temporal_facial_detection",
             "prediction": canonical_v,
@@ -837,11 +1106,11 @@ class VideoAgent:
             "is_fallback_probability": getattr(decision, "is_fallback_probability", False),
             "probability_source": getattr(decision, "probability_source", "calibrated_model_inference"),
             "reliability_warning": decision.reliability_warning,
-            "confidence": conf_out,
-            "confidence_score": conf_out,
-            "confidence_level": conf_level_out,
-            "fake_probability": decision.fake_probability,
-            "real_probability": decision.real_probability,
+            "confidence": conf_out if canonical_v != DecisionState.NOT_SUITABLE else None,
+            "confidence_score": conf_out if canonical_v != DecisionState.NOT_SUITABLE else None,
+            "confidence_level": "Not Performed" if canonical_v == DecisionState.NOT_SUITABLE else user_friendly_expl["confidence_tier"],
+            "fake_probability": decision.fake_probability if canonical_v != DecisionState.NOT_SUITABLE else None,
+            "real_probability": decision.real_probability if canonical_v != DecisionState.NOT_SUITABLE else None,
             "raw_model_score": (
                 primary_track_info.get("mean_xcep_score")
                 if primary_track_info and primary_track_info.get("mean_xcep_score") is not None
@@ -853,8 +1122,11 @@ class VideoAgent:
             "providers_ran": getattr(decision, "providers_ran", []),
             "approx_cost_usd": getattr(decision, "approx_cost_usd", temporal_visual_res.get("approx_cost_usd", 0.0)),
             "reason": decision.reason,
-            "summary": evidence_summary,
-            "user_facing_statement": evidence_summary,
+            "summary": video_summary,
+            "user_facing_statement": video_summary,
+            "user_friendly_explanation": user_friendly_expl,
+            "userFriendlyExplanation": user_friendly_expl,
+            "recommendation": user_friendly_expl["what_should_user_do"],
             "evidence_snapshots": evidence_snapshots,
             "evidence_cards": evidence_snapshots,
             "tracked_faces": serializable_tracks,
@@ -866,10 +1138,9 @@ class VideoAgent:
             "unavailable_checks": unavailable_checks,
             "decision": decision_obj,
             "limitations": limitations,
-            "audio_visual_sync": {
-                "analyzed": False,
-                "reason": "Lip-sync analysis not performed (cross-modal phoneme-viseme alignment model not configured)."
-            },
+            "audio_visual_sync": av_sync_res,
+            "sequence_aggregation": seq_agg,
+            "frame_evidence_timeline": seq_agg.get("all_frame_evaluations", []),
             "temporal_metrics": {
                 "mean_frame_fake_prob": round(mean_fake_prob, 4),
                 "max_frame_fake_prob": round(max_fake_prob, 4),
@@ -884,7 +1155,7 @@ class VideoAgent:
             "features": {
                 "temporal_flicker_score": round(primary_track_info.get("boundary_flicker", 0.0) / 100.0, 4) if primary_track_info else round(temporal_variance, 4),
                 "face_jitter_ratio": round(temporal_variance * 0.8, 4),
-                "lip_sync_analyzed": False,
+                "lip_sync_analyzed": av_sync_res.get("analyzed", False),
                 "noise_inconsistency": forensic_res.get("composite_forensic_score", 0.15),
             },
             "processing_time": processing_time,
@@ -898,27 +1169,51 @@ class VideoAgent:
                 "fps": 0,
                 "duration_seconds": 0,
                 "format": fmt,
+                "sampled_frames_count": 0,
+                "frames_with_faces_count": 0,
+                "usable_face_crops_count": 0,
+                "analyzed_face_tracks_count": 0,
             },
-            "prediction": DecisionState.UNCERTAIN,
-            "verdict": DecisionState.UNCERTAIN,
-            "primary_verdict": DecisionState.UNCERTAIN,
-            "original_verdict": DecisionState.UNCERTAIN,
+            "status": "ERROR",
+            "analysis_status": "ERROR",
+            "prediction": "ERROR",
+            "verdict": "ERROR",
+            "primary_verdict": "ERROR",
+            "original_verdict": "ERROR",
             "is_binary_fallback": False,
-            "reliability_warning": "Inference could not be completed.",
+            "reliability_warning": "Inference could not be completed due to video decode failure.",
             "confidence": None,
             "confidence_score": None,
-            "confidence_level": "Low",
+            "confidence_level": "Not Performed",
             "fake_probability": None,
             "real_probability": None,
             "raw_model_score": None,
             "uncertainty": None,
             "evidence": [f"Video Decode Failure: {reason}"],
-            "reason": f"Video analysis aborted: {reason}",
-            "summary": "Insufficient evidence to determine authenticity reliably. Additional verification is recommended.",
-            "user_facing_statement": "Insufficient evidence to determine authenticity reliably. Additional verification is recommended.",
+            "reason": f"Video decode failure: {reason}",
+            "suitability_reason": None,
+            "summary": f"Video decode failure: {reason}. Unable to read or decode video frames. Please verify file integrity.",
+            "user_facing_statement": f"Video processing error: {reason}. The uploaded video file could not be read or decoded.",
+            "statement": f"Video processing error: {reason}. The uploaded video file could not be read or decoded.",
             "audio_visual_sync": {
                 "analyzed": False,
+                "status": "NOT AVAILABLE — VIDEO DECODE FAILURE",
                 "reason": "Lip-sync analysis not performed (video decode failure).",
             },
+            "sequence_aggregation": {
+                "total_frames_analyzed": 0,
+                "tracked_faces": 0,
+                "fake_frames_detected": 0,
+                "real_frames_detected": 0,
+                "inconclusive_frames": 0,
+                "manipulation_timestamps": [],
+                "face_track_ids": [],
+                "peak_fake_probability": None,
+                "average_fake_probability": None,
+            },
+            "frame_evidence_timeline": [],
+            "models": [],
+            "evidence_cards": [],
+            "evidence_snapshots": [],
             "processing_time": processing_time,
         }

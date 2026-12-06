@@ -34,8 +34,18 @@ class XceptionDetector(nn.Module):
         
         if os.path.exists(self.weights_path):
             try:
-                state_dict = torch.load(self.weights_path, map_location="cpu")
+                import gc
+                gc.collect()
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+                map_loc = self.device if self.device == "cuda" else "cpu"
+                try:
+                    state_dict = torch.load(self.weights_path, map_location=map_loc, weights_only=True)
+                except Exception:
+                    state_dict = torch.load(self.weights_path, map_location=map_loc)
                 self.load_state_dict(state_dict)
+                del state_dict
+                gc.collect()
                 logger.info(f"Loaded Xception pretrained weights from {self.weights_path}")
             except Exception as e:
                 logger.error(f"Failed loading Xception weights from {self.weights_path}: {e}")

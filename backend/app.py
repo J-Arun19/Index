@@ -17,7 +17,12 @@ def create_app(config_class=Config):
     CORS(app, resources={r"/api/*": {"origins": "*"}}, expose_headers=["Content-Disposition"])
     
     # Ensure upload directory exists
-    os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
+    upload_folder = app.config.get('UPLOAD_FOLDER', 'uploads')
+    if not os.path.isdir(upload_folder):
+        try:
+            os.makedirs(upload_folder, exist_ok=True)
+        except OSError:
+            pass
     
     # Register blueprints
     app.register_blueprint(api_bp)

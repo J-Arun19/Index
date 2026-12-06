@@ -1,5 +1,5 @@
 import { createFileRoute, Link, useNavigate, redirect } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { AdminFeedbackReviewHub } from "@/components/AdminFeedbackReviewHub";
 import {
   Activity,
@@ -10,6 +10,7 @@ import {
   ArrowUpRight,
   ImageIcon,
   Video,
+  RotateCcw,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
@@ -19,6 +20,11 @@ import { cn } from "@/lib/utils";
 import { useAuthState, authStore } from "@/lib/auth-store";
 
 export const Route = createFileRoute("/dashboard")({
+  validateSearch: (search: Record<string, unknown>) => {
+    return {
+      tab: (typeof search.tab === "string" ? search.tab : undefined) as "overview" | "feedback_review" | undefined,
+    };
+  },
   beforeLoad: async () => {
     const isAuthed = await authStore.ensureInitialized();
     if (!isAuthed || !authStore.get().user) {
@@ -36,9 +42,22 @@ export const Route = createFileRoute("/dashboard")({
 
 function DashboardPage() {
   const navigate = useNavigate();
+  const search = Route.useSearch();
   const { history } = useAnalysisState();
   const { user, isInitialized } = useAuthState();
-  const [activeTab, setActiveTab] = useState<"overview" | "feedback_review">("overview");
+
+  const [isLoadingHistory, setIsLoadingHistory] = useState<boolean>(true);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+
+  const canAccessGovernance = Boolean(user?.isAnalyst || user?.isAdmin);
+  const activeTab: "overview" | "feedback_review" =
+    canAccessGovernance && search.tab === "feedback_review" ? "feedback_review" : "overview";
+
+  useEffect(() => {
+    if (isInitialized && !canAccessGovernance && search.tab === "feedback_review") {
+      navigate({ to: "/dashboard", search: { tab: "overview" }, replace: true });
+    }
+  }, [isInitialized, canAccessGovernance, search.tab, navigate]);
 
   useEffect(() => {
     if (isInitialized && !user) {
@@ -46,48 +65,62 @@ function DashboardPage() {
     }
   }, [user, isInitialized, navigate]);
 
+  const fetchHistory = useCallback(async () => {
+    if (!user) return;
+    setIsLoadingHistory(true);
+    setHistoryError(null);
+    try {
+      const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000";
+      const token = authStore.getToken();
+      const headers: Record<string, string> = {};
+      if (token) {
+        headers["Authorization"] = `Bearer ${token}`;
+      }
+      const res = await fetch(`${API_URL}/api/history?user_id=${encodeURIComponent(String(user.id))}`, { headers });
+      if (res.status === 401) {
+        console.warn("Session expired or invalid on backend; signing out.");
+        await authStore.signOut();
+        navigate({ to: "/login" });
+        return;
+      }
+      if (res.status === 403) {
+        setHistoryError("Access denied: You do not have permission to view this history ledger.");
+        return;
+      }
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => null);
+        const errMsg = errJson?.error || `Server responded with status ${res.status}: ${res.statusText}`;
+        setHistoryError(`Failed to load analysis history: ${errMsg}`);
+        return;
+      }
+      const data = await res.json();
+      if (data.status === "success" && Array.isArray(data.history)) {
+        const formatted = data.history.map((item: any) => formatBackendAnalysis(item, API_URL));
+        analysisStore.setHistory(formatted, user.id);
+        setHistoryError(null);
+      } else {
+        const errMsg = data?.error || "Received unexpected response structure from analysis history service.";
+        setHistoryError(errMsg);
+      }
+    } catch (err: any) {
+      console.error("Failed to fetch analysis history:", err);
+      setHistoryError(err?.message || "Network or connection error while reaching the analysis history service.");
+    } finally {
+      setIsLoadingHistory(false);
+    }
+  }, [user, navigate]);
+
   useEffect(() => {
     if (!isInitialized) return;
     if (!user) {
       analysisStore.clear();
+      setIsLoadingHistory(false);
       return;
     }
 
     analysisStore.setUser(user.id);
-
-    const fetchHistory = async () => {
-      try {
-        const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000";
-        const token = authStore.getToken();
-        const headers: Record<string, string> = {};
-        if (token) {
-          headers["Authorization"] = `Bearer ${token}`;
-        }
-        const res = await fetch(`${API_URL}/api/history?user_id=${encodeURIComponent(String(user.id))}`, { headers });
-        if (res.status === 401) {
-          console.warn("Session expired or invalid on backend; signing out.");
-          await authStore.signOut();
-          navigate({ to: "/login" });
-          return;
-        }
-        if (res.ok) {
-          const data = await res.json();
-          if (data.status === "success" && Array.isArray(data.history)) {
-            const formatted = data.history.map((item: any) => formatBackendAnalysis(item, API_URL));
-            analysisStore.setHistory(formatted, user.id);
-          } else {
-            analysisStore.setHistory([], user.id);
-          }
-        } else {
-          analysisStore.setHistory([], user.id);
-        }
-      } catch (err) {
-        console.error("Failed to fetch analysis history:", err);
-        analysisStore.setHistory([], user.id);
-      }
-    };
     fetchHistory();
-  }, [user, isInitialized, navigate]);
+  }, [user, isInitialized, fetchHistory]);
 
   if (!isInitialized) {
     return (
@@ -124,25 +157,25 @@ function DashboardPage() {
   const cards = [
     {
       label: "Total analyses",
-      value: total,
+      value: isLoadingHistory ? "..." : historyError ? "—" : total,
       icon: Activity,
       tone: "text-foreground",
     },
     {
       label: "Real media",
-      value: real,
+      value: isLoadingHistory ? "..." : historyError ? "—" : real,
       icon: ShieldCheck,
       tone: "text-emerald-400",
     },
     {
       label: "Deepfakes detected",
-      value: fake,
+      value: isLoadingHistory ? "..." : historyError ? "—" : fake,
       icon: AlertTriangle,
       tone: "text-rose-400",
     },
     {
       label: "Avg. confidence",
-      value: accuracy,
+      value: isLoadingHistory ? "..." : historyError ? "—" : accuracy,
       icon: Gauge,
       tone: "text-primary",
     },
@@ -184,35 +217,40 @@ function DashboardPage() {
         </div>
       </section>
 
-      {/* Navigation Mode Switcher */}
-      <div className="mb-6 flex border-b border-border/80">
-        <button
-          onClick={() => setActiveTab("overview")}
-          className={cn(
-            "flex items-center gap-2 border-b-2 px-4 py-2.5 text-xs font-semibold uppercase tracking-wider transition-colors",
-            activeTab === "overview"
-              ? "border-sky-500 text-sky-400 bg-slate-900/40"
-              : "border-transparent text-slate-400 hover:text-slate-200"
-          )}
-        >
-          <Activity className="h-3.5 w-3.5" />
-          Forensic Operations & Media Ledger
-        </button>
-        <button
-          onClick={() => setActiveTab("feedback_review")}
-          className={cn(
-            "flex items-center gap-2 border-b-2 px-4 py-2.5 text-xs font-semibold uppercase tracking-wider transition-colors",
-            activeTab === "feedback_review"
-              ? "border-sky-500 text-sky-400 bg-slate-900/40"
-              : "border-transparent text-slate-400 hover:text-slate-200"
-          )}
-        >
-          <ShieldCheck className="h-3.5 w-3.5" />
-          Feedback Review & Model Governance
-        </button>
-      </div>
+      {/* Navigation Mode Switcher - only exposed to authorized analysts and administrators */}
+      {canAccessGovernance && (
+        <div className="mb-6 flex border-b border-border/80">
+          <button
+            onClick={() => navigate({ to: "/dashboard", search: { tab: "overview" } })}
+            className={cn(
+              "flex items-center gap-2 border-b-2 px-4 py-2.5 text-xs font-semibold uppercase tracking-wider transition-colors",
+              activeTab === "overview"
+                ? "border-sky-500 text-sky-400 bg-slate-900/40"
+                : "border-transparent text-slate-400 hover:text-slate-200"
+            )}
+          >
+            <Activity className="h-3.5 w-3.5" />
+            Forensic Operations & Media Ledger
+          </button>
+          <button
+            onClick={() => navigate({ to: "/dashboard", search: { tab: "feedback_review" } })}
+            className={cn(
+              "flex items-center gap-2 border-b-2 px-4 py-2.5 text-xs font-semibold uppercase tracking-wider transition-colors",
+              activeTab === "feedback_review"
+                ? "border-sky-500 text-sky-400 bg-slate-900/40"
+                : "border-transparent text-slate-400 hover:text-slate-200"
+            )}
+          >
+            <ShieldCheck className="h-3.5 w-3.5" />
+            Feedback Review & Model Governance
+            <Badge variant="outline" className="ml-1 text-[9px] uppercase border-sky-500/40 text-sky-300">
+              {user.isAdmin ? "Admin" : "Analyst"}
+            </Badge>
+          </button>
+        </div>
+      )}
 
-      {activeTab === "overview" ? (
+      {activeTab === "overview" || !canAccessGovernance ? (
         <>
       {/* Metric Modules Row */}
       <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -246,12 +284,48 @@ function DashboardPage() {
               Audit log of completed media verification tasks.
             </p>
           </div>
-          <Button asChild size="sm" variant="ghost" className="h-7 text-xs text-slate-400 hover:text-slate-200">
-            <Link to="/analysis">New Analysis</Link>
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-7 px-2 text-xs text-slate-400 hover:text-slate-200"
+              onClick={fetchHistory}
+              disabled={isLoadingHistory}
+              title="Refresh ledger"
+            >
+              <RotateCcw className={cn("h-3.5 w-3.5", isLoadingHistory && "animate-spin text-sky-400")} />
+            </Button>
+            <Button asChild size="sm" variant="ghost" className="h-7 text-xs text-slate-400 hover:text-slate-200">
+              <Link to="/analysis">New Analysis</Link>
+            </Button>
+          </div>
         </div>
 
-        {history.length === 0 ? (
+        {isLoadingHistory ? (
+          <div className="px-4 py-12 text-center">
+            <div className="mx-auto grid h-10 w-10 place-items-center rounded border border-border/80 bg-slate-800/60 text-sky-400">
+              <Activity className="h-4 w-4 animate-pulse" />
+            </div>
+            <p className="mt-3 text-xs font-medium text-slate-300">Retrieving media ledger audit trail...</p>
+            <p className="mt-1 text-[11px] text-slate-400">Connecting to secure verification backend.</p>
+          </div>
+        ) : historyError ? (
+          <div className="px-4 py-8 text-center">
+            <div className="mx-auto grid h-10 w-10 place-items-center rounded border border-rose-500/30 bg-rose-950/20 text-rose-400">
+              <AlertTriangle className="h-4 w-4" />
+            </div>
+            <p className="mt-3 text-xs font-semibold text-rose-300">History Retrieval Failed</p>
+            <p className="mt-1 text-[11px] text-slate-400 max-w-md mx-auto">{historyError}</p>
+            <Button
+              size="sm"
+              variant="outline"
+              className="mt-3 h-8 text-xs border-slate-700 text-slate-200 hover:bg-slate-800"
+              onClick={fetchHistory}
+            >
+              <RotateCcw className="mr-1.5 h-3.5 w-3.5" /> Retry Ledger Sync
+            </Button>
+          </div>
+        ) : history.length === 0 ? (
           <div className="px-4 py-12 text-center">
             <div className="mx-auto grid h-10 w-10 place-items-center rounded border border-border/80 bg-slate-800/60 text-slate-400">
               <Activity className="h-4 w-4" />
@@ -359,9 +433,9 @@ function DashboardPage() {
         )}
       </section>
         </>
-      ) : (
-        <AdminFeedbackReviewHub />
-      )}
+      ) : canAccessGovernance ? (
+        <AdminFeedbackReviewHub userRole={user.role} isAdmin={user.isAdmin} />
+      ) : null}
     </AppShell>
   );
 }

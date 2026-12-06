@@ -455,10 +455,20 @@ export function formatBackendAnalysis(item: any, apiUrl?: string): AnalysisResul
   const isFake = canonicalVerdict === "FAKE";
   const isReal = canonicalVerdict === "REAL";
 
-  const rawConf = typeof item.confidence === "number" ? item.confidence : (typeof item.confidence_score === "number" ? item.confidence_score : null);
+  const rawConf = typeof item.confidence === "number"
+    ? item.confidence
+    : (typeof item.confidence_score === "number"
+      ? item.confidence_score
+      : (typeof item.evaluated_confidence === "number"
+        ? item.evaluated_confidence
+        : null));
   const conf = (isNotSuitable || isIllustration || (isBinaryFallback && rawConf === null))
     ? null
-    : (rawConf !== null ? Math.round(rawConf) : (item.fake_probability !== undefined ? Math.round(Math.max(item.fake_probability, 1 - item.fake_probability) * 100) : 65));
+    : (rawConf !== null
+      ? Math.round(rawConf)
+      : (item.fake_probability !== undefined && item.fake_probability !== null
+        ? Math.round(Math.max(item.fake_probability, 1 - item.fake_probability) * 100)
+        : null));
 
   let confLevel = "Low";
   if (isNotSuitable || isIllustration) {

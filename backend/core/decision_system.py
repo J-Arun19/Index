@@ -330,6 +330,13 @@ class DecisionResult:
                 )
             )
         )
+        self.confidence_margin = (
+            None if (self.prediction in (DecisionState.NOT_SUITABLE, DecisionState.ILLUSTRATION) or self.primary_verdict in (DecisionState.NOT_SUITABLE, DecisionState.ILLUSTRATION)) else (
+                round(abs(2.0 * self.fake_probability - 1.0), 4) if self.fake_probability is not None else (
+                    round(1.0 - float(self.uncertainty), 4) if self.uncertainty is not None else None
+                )
+            )
+        )
         self.evidence = evidence or []
         self.influencing_evidence = influencing_evidence or []
         self.providers_ran = providers_ran or []
@@ -427,6 +434,8 @@ class DecisionResult:
             "confidence_level": conf_level_out,
             "confidenceLevel": conf_level_out,
             "uncertainty": self.uncertainty,
+            "confidence_margin": self.confidence_margin,
+            "confidenceMargin": self.confidence_margin,
             "evidence": self.evidence,
             "influencing_evidence": self.influencing_evidence,
             "providers_ran": self.providers_ran,

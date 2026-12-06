@@ -512,75 +512,74 @@ class ImageAgent:
             )
 
             # Verified physical tampering:
-            # - Local ELA discrepancy > 0.40 with sensor noise PRNU discrepancy > 0.45
-            # - Clear boundary discontinuity with ELA residual elevation
-            # - Boundary discontinuity with classifier elevation
-            # - Generative portrait boundary seam with strong facial ViT synthesis
-            # - Multi-signal forensic anomalies (>= 2 suspicious signals including ELA or sensor noise)
-            # - ELA local discrepancy anomaly >= 0.48
+            # - Local ELA discrepancy with confirmed anomaly
+            # - Clear boundary discontinuity with confirmed ELA anomaly or classifier elevation
+            # - Multi-signal forensic anomalies with confirmed anomaly detection
             has_physical_tampering = bool(
-                (ela_disc > 0.40 and noise_disc > 0.45)
-                or (ela_metrics.get("anomaly_detected") and ela_disc >= 0.48)
-                or (b_disc > 1.40 and (ela_disc > 0.35 or (xcep_fake_p is not None and xcep_fake_p >= 0.40)))
-                or (b_disc > 1.80 and (vit_fake_p_tight is not None and vit_fake_p_tight >= 0.70))
-                or (suspicious_sig_count >= 2 and (ela_disc > 0.40 or noise_disc > 0.50))
-                or (suspicious_sig_count >= 2 and ela_disc > 0.35 and (xcep_fake_p is not None and xcep_fake_p >= 0.40))
-                or (noise_disc > 0.60 and ela_disc > 0.30 and (xcep_fake_p is not None and xcep_fake_p >= 0.40))
+                (ela_metrics.get("anomaly_detected") and ela_disc >= 0.45)
+                or (b_disc > 1.40 and ((ela_metrics.get("anomaly_detected") and ela_disc > 0.35) or (xcep_fake_p is not None and xcep_fake_p >= 0.40)))
+                or (b_disc > 1.70 and (vit_fake_p_padded is not None and vit_fake_p_padded >= 0.70 and xcep_fake_p is not None and xcep_fake_p >= 0.35))
+                or (suspicious_sig_count >= 2 and ((ela_metrics.get("anomaly_detected") and ela_disc > 0.40) or (noise_metrics.get("anomaly_detected") and noise_disc > 0.50)))
+                or (suspicious_sig_count >= 2 and ela_metrics.get("anomaly_detected") and ela_disc > 0.35 and (xcep_fake_p is not None and xcep_fake_p >= 0.40))
+                or (noise_disc > 0.60 and ela_disc > 0.35 and (xcep_fake_p is not None and xcep_fake_p >= 0.40) and suspicious_sig_count >= 1)
+            )
+
+            # Multi-crop ViT agreement: both tight and padded face crops consistently exhibit synthetic patterns
+            has_multi_crop_vit_agreement = bool(
+                vit_fake_p_tight is not None and vit_fake_p_tight >= 0.65
+                and vit_fake_p_padded is not None and vit_fake_p_padded >= 0.65
             )
 
             # Check if tight-crop elevation is a Haar-cascade truncation artifact:
-            # ONLY applies when regional facial checks and sensor physics confirm clean capture.
-            # If ocular reflection/glint anomalies exist, or regional facial features are flagged,
-            # or verified physical tampering exists, this is NOT a truncation artifact.
+            # When padded crop drops below threshold (< 0.35) and context crop is clean (< 0.35),
+            # AND no other specialist detector or physical forensic evidence indicates manipulation.
+            # (If spatial CNN XceptionNet >= 0.45, or boundary discontinuity > 1.20, or physical tampering exists,
+            # tight facial crop elevation is genuine manipulation/synthesis evidence, NOT a truncation artifact).
             is_tight_crop_truncation_artifact = bool(
-                vit_fake_p_tight is not None and vit_fake_p_tight >= 0.70 and (
-                    (vit_fake_p_padded is not None and vit_fake_p_padded < 0.40)
-                    or (vit_fake_p_context is not None and vit_fake_p_context < 0.40)
-                ) and not (
-                    has_physical_tampering
-                    or has_facial_anomaly
-                    or (suspicious_sig_count >= 1 and (eye_reg.get("corneal_glint_disparity", 0.0) > 0.70 or ela_disc > 0.35))
-                    or (ela_disc > 0.40 and noise_disc > 0.45)
-                )
+                vit_fake_p_tight is not None and vit_fake_p_tight >= 0.65
+                and not has_multi_crop_vit_agreement
+                and (vit_fake_p_padded is not None and vit_fake_p_padded < 0.35)
+                and (vit_fake_p_context is None or vit_fake_p_context < 0.35)
+                and (xcep_fake_p is None or xcep_fake_p < 0.45)
+                and not has_physical_tampering
+                and suspicious_sig_count == 0
+                and b_disc <= 1.20
             )
 
-            # Independent corroboration of ViT synthesis:
-            # Corroborated when another independent specialist model (Xception) leans fake (>= 0.48),
-            # or ocular reflection / regional anomalies are flagged,
-            # or physical boundary discontinuity (> 1.40), corroborated ELA discrepancy, or verified physical tampering.
+            # Canonical ViT probability from multi-scale facial crops:
+            if is_tight_crop_truncation_artifact:
+                # Use contextual/padded crop score to avoid truncation false alarm
+                vit_fake_p = round(float(vit_fake_p_padded if vit_fake_p_padded is not None else 0.25), 4)
+            elif has_multi_crop_vit_agreement:
+                # High multi-crop consistency confirms authentic generative/synthesis artifacts
+                vit_fake_p = round(float(max(vit_fake_p_tight, vit_fake_p_padded)), 4)
+            elif vit_fake_p_tight is not None and (
+                (xcep_fake_p is not None and xcep_fake_p >= 0.45 and vit_fake_p_tight >= 0.65)
+                or (b_disc > 1.30 and vit_fake_p_tight >= 0.70)
+            ):
+                # ViT tight facial crop corroborated by spatial CNN (Xception) or boundary discontinuity
+                vit_fake_p = round(float(vit_fake_p_tight), 4)
+            elif vit_fake_p_padded is not None:
+                # Standardized 15% margin facial crop contains complete jaw, cheek, and forehead boundaries
+                vit_fake_p = round(float(vit_fake_p_padded), 4)
+            elif vit_fake_p_tight is not None:
+                vit_fake_p = round(float(vit_fake_p_tight), 4)
+            else:
+                vit_fake_p = None
+
+            # Multi-crop synthetic agreement or corroborated ViT synthesis:
             is_vit_corroborated = bool(
                 not is_tight_crop_truncation_artifact and (
-                    has_physical_tampering
-                    or (vit_fake_p_tight is not None and vit_fake_p_tight >= 0.70 and (
-                        (xcep_fake_p is not None and xcep_fake_p >= 0.48)
-                        or (xcep_fake_p is not None and xcep_fake_p >= 0.45 and (b_disc > 1.15 or ela_disc > 0.30 or suspicious_sig_count >= 1 or has_facial_anomaly))
-                        or (b_disc > 1.40)
-                        or (ela_disc > 0.35 and (b_disc > 1.10 or (xcep_fake_p is not None and xcep_fake_p >= 0.40)))
-                        or (has_eye_anomaly and suspicious_sig_count >= 1)
+                    has_multi_crop_vit_agreement
+                    or has_physical_tampering
+                    or (vit_fake_p is not None and vit_fake_p >= 0.65 and (
+                        (xcep_fake_p is not None and xcep_fake_p >= 0.45)
+                        or (b_disc > 1.20)
+                        or (ela_disc > 0.35 and b_disc > 1.10)
                     ))
                 )
             )
             is_vit_tight_corroborated = is_vit_corroborated
-
-            vit_scores = [p for p in (vit_fake_p_tight, vit_fake_p_padded, vit_fake_p_context) if p is not None]
-            if is_tight_crop_truncation_artifact:
-                # Truncation artifact cutting forehead/eyebrows without context:
-                # Use contextual/padded crop score to avoid false alarm
-                vit_fake_p = round(float(min(vit_fake_p_padded if vit_fake_p_padded is not None else 0.35, 0.35)), 4)
-            elif is_vit_corroborated:
-                # Preserve corroborated high-confidence facial manipulation signal
-                vit_fake_p = round(float(max(vit_scores)), 4)
-            elif multi_scale_vit_consistent and suspicious_sig_count >= 1:
-                # Multi-scale crops consistently detect synthetic features and physical anomaly exists (e.g. professional.jpeg)
-                # Preserve genuine multi-scale detector output to reflect detector conflict
-                vit_fake_p = round(float(max(p for p in (vit_fake_p_padded, vit_fake_p_context) if p is not None)), 4)
-            elif vit_fake_p_tight is not None:
-                # Uncorroborated tight-crop elevation without multi-scale consistency or against clean physics (e.g. picture.jpeg)
-                vit_fake_p = round(float(min(vit_fake_p_tight, 0.35)), 4)
-            elif vit_fake_p_padded is not None:
-                vit_fake_p = vit_fake_p_padded
-            else:
-                vit_fake_p = None
 
         # 4d. Model Evidence Fusion & Partial-Failure Handling
         has_resnet = resnet_fake_p is not None and math.isfinite(resnet_fake_p) and 0.0 <= resnet_fake_p <= 1.0
@@ -597,97 +596,60 @@ class ImageAgent:
 
         if has_xcep and has_vit:
             diff = abs(xcep_fake_p - vit_fake_p)
-            both_fake = (xcep_fake_p >= 0.50) and (vit_fake_p >= 0.50)
-            both_real = (xcep_fake_p < 0.50) and (vit_fake_p < 0.50) and not is_vit_tight_corroborated
-
-            ext_succeeded = [
-                p for p in (visual_res.get("providers_succeeded", []) if visual_res else [])
-                if p != "local_forensic"
-            ]
-            has_multi_ext_real = bool(
-                visual_res
-                and visual_res.get("consensus_assessment") == "REAL"
-                and len(ext_succeeded) >= 2
-                and not is_vit_tight_corroborated
+            both_fake = (
+                (xcep_fake_p >= 0.50 and vit_fake_p >= 0.50)
+                or (xcep_fake_p >= 0.48 and vit_fake_p >= 0.50)
+                or (xcep_fake_p >= 0.50 and vit_fake_p >= 0.48)
             )
+            both_real = (xcep_fake_p < 0.50) and (vit_fake_p < 0.50) and not is_vit_tight_corroborated
 
             if both_fake:
                 # Corroborated manipulation detection: both specialists detect synthetic/manipulation signals.
-                # Older baseline model (ResNet-18) does not veto agreeing modern specialists.
                 raw_fake_prob = round(float(0.60 * max(xcep_fake_p, vit_fake_p) + 0.40 * min(xcep_fake_p, vit_fake_p)), 4)
-                is_conflict = False
-            elif (
-                (is_vit_corroborated or has_physical_tampering or (ela_disc > 0.40 and noise_disc > 0.45))
-                and (vit_fake_p >= 0.70 or (vit_fake_p_tight is not None and vit_fake_p_tight >= 0.70))
-                and (has_physical_tampering or (ela_disc > 0.40 and noise_disc > 0.45) or suspicious_sig_count >= 2)
-            ):
-                # Decisive Generative Portrait Specialist with Physical Corroboration:
-                # ViT detects generative synthesis textures corroborated by boundary discontinuity,
-                # ELA, sensor noise PRNU, or elevated XceptionNet score.
-                eff_vit = max(vit_fake_p, vit_fake_p_tight or 0.0)
-                f_support = 0.75 if (ela_disc > 0.40 and noise_disc > 0.45) else 0.65
-                raw_fake_prob = round(float(0.70 * eff_vit + 0.30 * max(xcep_fake_p, f_support)), 4)
-                is_conflict = False
-            elif is_vit_tight_corroborated and (vit_fake_p >= 0.70 or (vit_fake_p_tight is not None and vit_fake_p_tight >= 0.70)):
-                # Decisive Generative Portrait Specialist:
-                eff_vit = max(vit_fake_p, vit_fake_p_tight or 0.0)
-                raw_fake_prob = round(float(0.65 * eff_vit + 0.35 * max(xcep_fake_p, 0.55)), 4)
-                is_conflict = False
-            elif xcep_fake_p >= 0.85 and (
-                (vit_fake_p is not None and vit_fake_p >= 0.45)
-                or (not is_tight_crop_truncation_artifact and vit_fake_p_tight is not None and vit_fake_p_tight >= 0.70)
-                or has_physical_tampering
-                or (b_disc > 1.20 and suspicious_sig_count >= 1)
-                or (xcep_fake_p >= 0.92 and suspicious_sig_count >= 1)
-            ):
-                # Decisive Face-Swap / Splicing Specialist (Xception >= 85% corroborated by ViT or physical boundary)
-                eff_vit = max(vit_fake_p, vit_fake_p_tight or 0.0)
-                raw_fake_prob = round(float(0.85 * xcep_fake_p + 0.15 * max(eff_vit, 0.50)), 4)
-                is_conflict = False
+                is_conflict = bool(r_val < 0.25)
             elif both_real:
-                # Both models detect authentic features: authentic consensus
-                raw_fake_prob = round(float(0.75 * min(xcep_fake_p, vit_fake_p) + 0.25 * max(xcep_fake_p, vit_fake_p)), 4)
+                # Both modern models detect authentic features: authentic consensus
+                raw_fake_prob = round(float(0.20 * r_val + 0.40 * xcep_fake_p + 0.40 * vit_fake_p), 4)
                 if r_val < 0.35 and not has_physical_tampering:
                     raw_fake_prob = min(raw_fake_prob, 0.28)
                 is_conflict = False
             elif (
-                xcep_fake_p < 0.40
+                xcep_fake_p < 0.35
                 and r_val < 0.35
                 and not has_physical_tampering
-                and not multi_scale_vit_consistent
                 and not (ela_metrics.get("anomaly_detected") and ela_disc > 0.40)
-                and suspicious_sig_count == 0
             ):
-                # Authentic consensus between XceptionNet and ResNet-18:
-                # Two independent models and camera sensor physics corroborate authentic capture.
-                # An isolated high score from one detector must not automatically turn a genuine photograph into FAKE.
-                raw_fake_prob = round(float(0.50 * xcep_fake_p + 0.35 * r_val + 0.15 * min(vit_fake_p, 0.35)), 4)
-                is_conflict = False
-            elif vit_fake_p >= 0.85 and (has_physical_tampering or xcep_fake_p >= 0.40):
-                raw_fake_prob = round(float(0.80 * vit_fake_p + 0.20 * xcep_fake_p), 4)
-                is_conflict = False
+                # Authentic consensus between XceptionNet and ResNet-18 (2 vs 1):
+                # Two independent CNNs and camera sensor physics corroborate authentic capture.
+                # An isolated high score from ViT (sensitive to video compression/out-of-distribution camera noise)
+                # is not corroborated and cannot override agreeing models.
+                raw_fake_prob = round(float(0.55 * xcep_fake_p + 0.25 * r_val + 0.20 * min(vit_fake_p, 0.45)), 4)
+                is_conflict = bool(vit_fake_p is not None and vit_fake_p >= 0.48)
             elif (
-                vit_fake_p < 0.25
-                and r_val < 0.25
-                and not has_physical_tampering
-                and suspicious_sig_count == 0
-                and not multi_scale_vit_consistent
-            ):
-                # Authentic consensus between Vision Transformer and ResNet-18:
-                # Two independent models and camera sensor physics corroborate authentic capture.
-                # An isolated high score from XceptionNet (sensitive to web JPEG compression) is not corroborated.
-                raw_fake_prob = round(float(0.40 * vit_fake_p + 0.40 * r_val + 0.20 * min(xcep_fake_p, 0.40)), 4)
-                is_conflict = False
-            elif (
-                xcep_fake_p < 0.25
+                vit_fake_p < 0.35
                 and r_val < 0.35
                 and not has_physical_tampering
-                and not multi_scale_vit_consistent
                 and not (ela_metrics.get("anomaly_detected") and ela_disc > 0.40)
-                and suspicious_sig_count == 0
             ):
-                raw_fake_prob = round(float(0.50 * xcep_fake_p + 0.35 * r_val + 0.15 * vit_fake_p), 4)
+                # Authentic consensus between Vision Transformer and ResNet-18 (2 vs 1):
+                # Two independent models and camera sensor physics corroborate authentic capture.
+                # An isolated high score from XceptionNet (e.g. YouTube/H.264 compression) is not corroborated.
+                raw_fake_prob = round(float(0.50 * vit_fake_p + 0.25 * r_val + 0.25 * min(xcep_fake_p, 0.45)), 4)
+                is_conflict = bool(xcep_fake_p is not None and xcep_fake_p >= 0.48)
+            elif xcep_fake_p >= 0.85 and (
+                (vit_fake_p is not None and vit_fake_p >= 0.35)
+                or has_physical_tampering
+                or (b_disc > 1.15 and suspicious_sig_count >= 1)
+                or xcep_fake_p >= 0.90
+            ):
+                # Decisive Face-Swap / Splicing Specialist (Xception >= 85% with corroboration, or >= 90% decisive)
+                eff_vit = max(vit_fake_p, 0.40)
+                raw_fake_prob = round(float(0.80 * xcep_fake_p + 0.20 * eff_vit), 4)
                 is_conflict = False
+            elif is_vit_corroborated and (vit_fake_p >= 0.70 or has_multi_crop_vit_agreement):
+                # Decisive Generative Portrait Specialist (ViT >= 70% with multi-crop agreement or physical corroboration)
+                raw_fake_prob = round(float(0.65 * vit_fake_p + 0.35 * max(xcep_fake_p, 0.52)), 4)
+                is_conflict = bool(r_val < 0.25)
             elif diff <= 0.25:
                 # Boundary proximity: models near threshold; not an irreconcilable conflict
                 raw_fake_prob = round(float(0.50 * xcep_fake_p + 0.50 * vit_fake_p), 4)
@@ -1125,6 +1087,8 @@ class ImageAgent:
             "confidence_type": "Not performed" if canonical_v == DecisionState.NOT_SUITABLE else ("Provisional" if decision.is_binary_fallback else "Model score; calibrated probability"),
             "uncertainty": decision.uncertainty,
             "uncertainty_semantics": "Computed as 1.0 - |2p - 1.0|, representing decision boundary proximity. Elevated to >= 0.80 when specialist detectors produce contradictory predictions.",
+            "confidence_margin": getattr(decision, "confidence_margin", None),
+            "confidenceMargin": getattr(decision, "confidence_margin", None),
             "model_agreement": model_agreement_status,
             "criteria_met": bool(conf_out is not None and canonical_v in (DecisionState.REAL, DecisionState.FAKE)),
             "reason": decision.reason,
@@ -1287,6 +1251,8 @@ class ImageAgent:
             "abstentionCode": getattr(decision, "abstention_code", None),
             "raw_model_score": decision.raw_model_score,
             "uncertainty": decision.uncertainty,
+            "confidence_margin": getattr(decision, "confidence_margin", None),
+            "confidenceMargin": getattr(decision, "confidence_margin", None),
             "evidence": clean_evidence,
             "influencing_evidence": getattr(decision, "influencing_evidence", []),
             "providers_ran": getattr(decision, "providers_ran", []),

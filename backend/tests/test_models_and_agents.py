@@ -862,7 +862,9 @@ class TestModelsAndAgents(unittest.TestCase):
         
         high_disagree_res = fusion.fuse(context_disagree_high)
         
-        self.assertLess(high_disagree_res["confidence"], high_aligned_res["confidence"])
+        # When disagreement is detected, confidence is penalized or revoked to None (uncertified)
+        disagree_conf = high_disagree_res["confidence"] if high_disagree_res["confidence"] is not None else 0.0
+        self.assertLess(disagree_conf, high_aligned_res["confidence"])
 
 if __name__ == "__main__":
     unittest.main()

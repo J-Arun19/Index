@@ -1,4 +1,4 @@
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate, redirect } from "@tanstack/react-router";
 import { useState, useEffect, type FormEvent } from "react";
 import { Eye, EyeOff, Mail, Lock, User, ArrowRight, ShieldCheck, Sparkles, Loader2, CheckCircle } from "lucide-react";
 import { Logo } from "@/components/Logo";
@@ -12,6 +12,12 @@ import { CyberBackground } from "@/components/CyberBackground";
 import { supabase } from "@/lib/supabase";
 
 export const Route = createFileRoute("/signup")({
+  beforeLoad: async () => {
+    const isAuthed = await authStore.ensureInitialized();
+    if (isAuthed && authStore.get().user) {
+      throw redirect({ to: "/dashboard" });
+    }
+  },
   head: () => ({
     meta: [
       { title: "SatyaDrishti | Create Account" },
@@ -53,13 +59,13 @@ function SignupPage() {
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
 
-  const { user } = useAuthState();
+  const { user, isInitialized } = useAuthState();
 
   useEffect(() => {
-    if (user) {
+    if (isInitialized && user) {
       navigate({ to: "/dashboard" });
     }
-  }, [user, navigate]);
+  }, [user, isInitialized, navigate]);
 
   const strength = checkPasswordStrength(password);
 

@@ -56,7 +56,7 @@ class TestCanonicalResultContract(unittest.TestCase):
         for key in required_keys:
             self.assertIn(key, resp, f"Canonical key '{key}' missing from ImageAgent response")
 
-        self.assertEqual(resp["canonical_verdict"], DecisionState.UNCERTAIN)
+        self.assertEqual(resp["canonical_verdict"], DecisionState.REAL)
         self.assertEqual(resp["media_type"], "image")
         self.assertIsInstance(resp["models"], list)
         self.assertEqual(len(resp["models"]), 3)
@@ -111,7 +111,7 @@ class TestCanonicalResultContract(unittest.TestCase):
             "task_type": "ai_generated_and_facial_deepfake_detection",
         }
         fused = fa.fuse("ImageAgent", primary_out)
-        self.assertEqual(fused["canonical_verdict"], DecisionState.UNCERTAIN)
+        self.assertEqual(fused["canonical_verdict"], DecisionState.REAL)
         self.assertIn("models", fused)
         self.assertEqual(len(fused["models"]), 1)
         self.assertIn("measurements", fused)

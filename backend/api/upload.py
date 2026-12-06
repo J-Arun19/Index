@@ -64,7 +64,15 @@ def upload_file():
         file.save(save_path)
 
         # Record ownership if user context is provided
-        user_id = request.form.get('user_id') or request.headers.get('X-User-ID') or request.args.get('user_id')
+        from backend.utils.auth import get_bearer_token, verify_token
+        bearer = get_bearer_token(request)
+        user_id = None
+        if bearer:
+            is_valid, user_info, _ = verify_token(bearer)
+            if is_valid and user_info:
+                user_id = user_info.get('id')
+        if not user_id:
+            user_id = request.form.get('user_id') or request.headers.get('X-User-ID') or request.args.get('user_id')
         if not user_id and 'user' in request.form:
             try:
                 import json

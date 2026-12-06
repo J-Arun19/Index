@@ -23,15 +23,24 @@ class FusionAgent:
         Fuses outputs from the specialized analysis agents.
         Applies calibrated evidence fusion and abstention rules.
         """
-        if not isinstance(context_or_agent_name, str):
-            # Context-driven execution
+        if isinstance(context_or_agent_name, dict):
+            # Direct dictionary execution
+            primary_res = context_or_agent_name
+            media_type = primary_res.get("media_type", "image")
+            primary_name = "VideoAgent" if str(media_type).lower() == "video" else "ImageAgent"
+            metadata_res = primary_res.get("metadata")
+            artifact_res = None
+            analysis_id = analysis_id or primary_res.get("analysis_id")
+        elif not isinstance(context_or_agent_name, str):
+            # Context-driven execution (AnalysisContext object)
             context = context_or_agent_name
-            media_type = context.media_type
-            primary_name = "ImageAgent" if media_type.lower() == "image" else "VideoAgent"
-            primary_res = context.image_agent_result if media_type.lower() == "image" else context.video_agent_result
-            metadata_res = context.metadata_agent_result
-            artifact_res = context.artifact_agent_result
-            analysis_id = context.analysis_id
+            media_type = getattr(context, "media_type", "image")
+            primary_name = "ImageAgent" if str(media_type).lower() == "image" else "VideoAgent"
+            primary_res = getattr(context, "image_agent_result", None) if str(media_type).lower() == "image" else getattr(context, "video_agent_result", None)
+            primary_res = primary_res or {}
+            metadata_res = getattr(context, "metadata_agent_result", None)
+            artifact_res = getattr(context, "artifact_agent_result", None)
+            analysis_id = getattr(context, "analysis_id", None)
         else:
             # Linear execution fallback
             primary_name = context_or_agent_name
@@ -123,6 +132,55 @@ class FusionAgent:
                 "unavailable_checks": ["ResNet-18", "XceptionNet", "ViT-B/16", "Sensor Noise PRNU", "Error Level Analysis"],
             }
 
+        # Media Processing Error bypass (e.g. video decode failure)
+        if primary_pred in ("ERROR", "FAILURE") or primary_res.get("status") == "ERROR" or primary_res.get("analysis_status") == "ERROR":
+            err_reason = primary_res.get("reason", "Video decode error: media could not be read or decoded.")
+            err_msg = primary_res.get("user_facing_statement", "Video processing error: The uploaded video file could not be read or decoded.")
+            meta = primary_res.get("metadata", {})
+            return {
+                "status": "ERROR",
+                "analysis_status": "ERROR",
+                "prediction": "ERROR",
+                "verdict": "ERROR",
+                "final_verdict": "ERROR",
+                "primary_verdict": "ERROR",
+                "original_verdict": "ERROR",
+                "is_binary_fallback": False,
+                "reliability_warning": "Inference aborted due to media decode error.",
+                "confidence": None,
+                "confidence_score": None,
+                "confidence_level": "Not Performed",
+                "fake_probability": None,
+                "real_probability": None,
+                "final_probability": None,
+                "raw_model_score": None,
+                "uncertainty": None,
+                "evidence": primary_res.get("evidence", [err_reason]),
+                "reason": err_reason,
+                "disagreement_detected": False,
+                "explanation": err_msg,
+                "user_facing_statement": err_msg,
+                "summary": err_msg,
+                "statement": err_msg,
+                "recommendation": "Verify that the video file is not corrupted and is encoded in a supported format.",
+                "face_detected": False,
+                "media_category": "Corrupted or Unreadable Media",
+                "media_type": primary_res.get("media_type", "video"),
+                "metadata": meta,
+                "sampled_frames_count": 0,
+                "frames_with_faces_count": 0,
+                "usable_face_crops_count": 0,
+                "analyzed_face_tracks_count": 0,
+                "models": [],
+                "evidence_cards": [],
+                "evidence_snapshots": [],
+                "active_agents": [primary_name, "Fusion Agent"],
+                "agents": [
+                    {"name": primary_name, "summary": f"Video processing error: {err_reason}"},
+                    {"name": "Fusion Agent", "summary": "Media processing error encountered. Facial analysis not performed."}
+                ],
+            }
+
         # Media Suitability bypass: If media is unsupported, do not perform authenticity fusion
         if primary_pred in (DecisionState.NOT_SUITABLE, "NOT_SUITABLE"):
             final_verdict = DecisionState.NOT_SUITABLE
@@ -134,13 +192,17 @@ class FusionAgent:
                     quality_issues=False,
                 )
             )
-            user_statement = USER_FACING_STATEMENTS[DecisionState.NOT_SUITABLE]
-            final_reason = primary_res.get("reason", "No suitable face detected")
+            final_reason = primary_res.get("suitability_reason") or primary_res.get("reason", "No suitable face detected")
+            user_statement = (
+                primary_res.get("user_facing_statement")
+                or primary_res.get("summary")
+                or USER_FACING_STATEMENTS.get(DecisionState.NOT_SUITABLE, "Media is not suitable for facial analysis.")
+            )
             recommendation = primary_res.get(
                 "recommendation",
-                "Upload a clear image containing a visible human face."
+                "Upload a clear image or video containing a visible human face."
             )
-            media_category = primary_res.get("media_category", "Document / Non-face image")
+            media_category = primary_res.get("media_category", "Non-face media")
 
             if analysis_id:
                 try:
@@ -150,9 +212,11 @@ class FusionAgent:
                     logger.warning(f"FusionAgent: Failed to save final prediction to DB: {e}")
 
             agents_trace = [
-                {"name": primary_name, "summary": "Media suitability evaluation: Unsupported (no face detected)."},
+                {"name": primary_name, "summary": f"Media suitability evaluation: {final_reason}."},
                 {"name": "Fusion Agent", "summary": "Media is not suitable for facial analysis. Analysis not performed."}
             ]
+
+            meta = primary_res.get("metadata", {})
 
             return {
                 "prediction": primary_verdict,
@@ -170,15 +234,26 @@ class FusionAgent:
                 "final_probability": None,
                 "raw_model_score": None,
                 "uncertainty": None,
-                "evidence": primary_res.get("evidence", ["Eligibility: Unsupported media (No detectable human face found in image)."]),
+                "evidence": primary_res.get("evidence", [f"Eligibility: {final_reason}", user_statement]),
                 "reason": final_reason,
                 "disagreement_detected": False,
-                "explanation": f"NOT SUITABLE FOR FACE ANALYSIS: {user_statement}",
+                "explanation": user_statement,
                 "user_facing_statement": user_statement,
+                "summary": user_statement,
+                "statement": user_statement,
                 "recommendation": recommendation,
-                "analysis_status": "Not performed",
-                "face_detected": False,
+                "analysis_status": "NOT_SUITABLE",
+                "face_detected": bool(primary_res.get("frames_with_faces_count", 0) > 0 or primary_res.get("face_detected", False)),
                 "media_category": media_category,
+                "media_type": primary_res.get("media_type", "image"),
+                "metadata": meta,
+                "sampled_frames_count": primary_res.get("sampled_frames_count", meta.get("sampled_frames_count")),
+                "frames_with_faces_count": primary_res.get("frames_with_faces_count", meta.get("frames_with_faces_count")),
+                "usable_face_crops_count": primary_res.get("usable_face_crops_count", meta.get("usable_face_crops_count")),
+                "analyzed_face_tracks_count": primary_res.get("analyzed_face_tracks_count", meta.get("analyzed_face_tracks_count", 0)),
+                "models": [],
+                "evidence_cards": [],
+                "evidence_snapshots": [],
                 "active_agents": [primary_name, "Fusion Agent"],
                 "evidence_breakdown": {
                     "eligibility": {
@@ -515,7 +590,7 @@ class FusionAgent:
         if analysis_id:
             try:
                 from backend.services.database_service import DatabaseService
-                db_conf = float(final_confidence) if final_confidence is not None else 0.0
+                db_conf = float(final_confidence) if final_confidence is not None else None
                 DatabaseService.update_fusion_prediction(analysis_id, primary_verdict, db_conf)
             except Exception as e:
                 logger.warning(f"FusionAgent: Failed to save final prediction to DB: {e}")

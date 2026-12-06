@@ -421,3 +421,222 @@ class DatabaseService:
             logger.error(f"Failed to fetch monitoring sessions for user {user_id}: {str(e)}")
             return []
 
+    VALID_FEEDBACK_DB_COLUMNS = {
+        "id", "analysis_id", "user_id", "feedback_type", "user_correction",
+        "user_comment", "issue_category", "original_prediction", "confidence",
+        "confidence_level", "media_reference", "analysis_version", "model_version",
+        "forensic_findings", "agent_disagreements", "status", "verification_status",
+        "verified_label", "verifier_notes", "verified_by", "verified_at",
+        "eligible_for_training", "dataset_version", "created_at"
+    }
+
+    @classmethod
+    def save_analysis_feedback(cls, feedback_data: Dict[str, Any]) -> bool:
+        """
+        Stores user feedback for an analysis in the PostgreSQL database.
+        Initial state is strictly PENDING and eligible_for_training=False.
+        Sanitizes payload against VALID_FEEDBACK_DB_COLUMNS to prevent PostgREST schema errors.
+        """
+        try:
+            client = SupabaseService.get_client()
+            # Ensure standard fields
+            status = feedback_data.get("status", "PENDING")
+            v_status = feedback_data.get("verification_status", status)
+            eligible = feedback_data.get("eligible_for_training", False)
+
+            user_comment = feedback_data.get("user_comment") or feedback_data.get("reason") or ""
+            orig_pred = feedback_data.get("original_prediction") or feedback_data.get("predicted_verdict") or "UNKNOWN"
+
+            raw_user_id = feedback_data.get("user_id")
+            db_user_id = str(raw_user_id) if (raw_user_id is not None and str(raw_user_id).strip() != "") else None
+
+            # Build strictly sanitized database payload
+            db_payload = {
+                "id": str(feedback_data.get("id")),
+                "analysis_id": str(feedback_data.get("analysis_id")),
+                "user_id": db_user_id,
+                "feedback_type": feedback_data.get("feedback_type"),
+                "user_correction": feedback_data.get("user_correction"),
+                "user_comment": user_comment,
+                "issue_category": feedback_data.get("issue_category"),
+                "original_prediction": orig_pred,
+                "confidence": feedback_data.get("confidence"),
+                "confidence_level": feedback_data.get("confidence_level"),
+                "media_reference": feedback_data.get("media_reference"),
+                "analysis_version": feedback_data.get("analysis_version", "2.4.0"),
+                "model_version": feedback_data.get("model_version", {}),
+                "forensic_findings": feedback_data.get("forensic_findings", {}),
+                "agent_disagreements": feedback_data.get("agent_disagreements", {}),
+                "status": status,
+                "verification_status": v_status,
+                "verified_label": feedback_data.get("verified_label"),
+                "verifier_notes": feedback_data.get("verifier_notes"),
+                "verified_by": feedback_data.get("verified_by"),
+                "verified_at": feedback_data.get("verified_at"),
+                "eligible_for_training": eligible,
+                "dataset_version": feedback_data.get("dataset_version"),
+                "created_at": feedback_data.get("created_at")
+            }
+
+            # Filter exclusively to valid database schema columns
+            clean_payload = {k: v for k, v in db_payload.items() if k in cls.VALID_FEEDBACK_DB_COLUMNS}
+
+            client.table("analysis_feedback").upsert(clean_payload, on_conflict="id").execute()
+            logger.info(f"Saved analysis feedback in Supabase for analysis '{feedback_data.get('analysis_id')}' (id: {feedback_data.get('id')}, status: {status})")
+            return True
+        except Exception as e:
+            logger.error(f"Failed to save analysis feedback in Supabase: {str(e)}")
+            return False
+
+    @classmethod
+    def get_analysis_feedback(cls, analysis_id: str) -> Optional[Dict[str, Any]]:
+        """
+        Retrieves user feedback submitted for a given analysis ID.
+        """
+        try:
+            client = SupabaseService.get_client()
+            res = client.table("analysis_feedback").select("*").eq("analysis_id", analysis_id).order("created_at", desc=True).limit(1).execute()
+            if res.data and len(res.data) > 0:
+                return res.data[0]
+            return None
+        except Exception as e:
+            logger.error(f"Failed to fetch analysis feedback from Supabase: {str(e)}")
+            return None
+
+    @classmethod
+    def get_feedback_queue(cls, status_filter: Optional[str] = None) -> List[Dict[str, Any]]:
+        """
+        Retrieves feedback records for forensic analyst review queue.
+        Supports filtering by status: 'PENDING', 'VERIFIED', 'REJECTED', 'USED_FOR_TRAINING'.
+        """
+        try:
+            client = SupabaseService.get_client()
+            query = client.table("analysis_feedback").select("*")
+            if status_filter and status_filter.upper() != "ALL":
+                sf = status_filter.upper()
+                # Support both modern status and legacy verification_status filters
+                if sf in ("PENDING", "VERIFIED", "REJECTED", "USED_FOR_TRAINING"):
+                    query = query.or_(f"status.eq.{sf},verification_status.eq.{sf}")
+                else:
+                    query = query.eq("verification_status", sf)
+            res = query.order("created_at", desc=True).execute()
+            return res.data or []
+        except Exception as e:
+            logger.error(f"Failed to fetch feedback queue from Supabase: {str(e)}")
+            return []
+
+    @classmethod
+    def get_feedback_by_id(cls, feedback_id: str) -> Optional[Dict[str, Any]]:
+        """
+        Retrieves a feedback record by its primary key ID from Supabase.
+        """
+        try:
+            client = SupabaseService.get_client()
+            res = client.table("analysis_feedback").select("*").eq("id", feedback_id).limit(1).execute()
+            if res.data and len(res.data) > 0:
+                return res.data[0]
+            return None
+        except Exception as e:
+            logger.error(f"Failed to fetch feedback by id '{feedback_id}' from Supabase: {str(e)}")
+            return None
+
+    @classmethod
+    def set_feedback_training_eligibility(cls, feedback_id: str, eligible: bool) -> bool:
+        """
+        Independently sets eligible_for_training flag on a verified feedback record.
+        Decoupled from human reviewer label verification.
+        """
+        try:
+            client = SupabaseService.get_client()
+            client.table("analysis_feedback").update({"eligible_for_training": eligible}).eq("id", feedback_id).execute()
+            logger.info(f"Updated training eligibility for feedback '{feedback_id}' in Supabase: eligible={eligible}")
+            return True
+        except Exception as e:
+            logger.error(f"Failed to update training eligibility in Supabase: {str(e)}")
+            return False
+
+    @classmethod
+    def verify_feedback(
+        cls,
+        feedback_id: str,
+        verification_status: str,
+        verifier_notes: str,
+        verified_by: str,
+        verified_label: Optional[str] = None
+    ) -> bool:
+        """
+        Verifies a user-reported result by an authorized human reviewer.
+        Statuses:
+        - VERIFIED: assigned verified label ('REAL' or 'FAKE'). Leaves eligible_for_training=False.
+        - REJECTED: dispute rejected by reviewer; eligible_for_training=False
+        - PENDING: kept in queue or reset; eligible_for_training=False
+        """
+        try:
+            import datetime
+            client = SupabaseService.get_client()
+
+            v_upper = verification_status.strip().upper()
+            clean_label = verified_label.strip().upper() if verified_label else None
+
+            if v_upper in ("VERIFIED", "VERIFIED_CORRECT", "VERIFIED_INCORRECT"):
+                status = "VERIFIED"
+            elif v_upper in ("REJECTED", "DISMISSED"):
+                status = "REJECTED"
+            else:
+                status = "PENDING"
+
+            # Strict architectural separation: Reviewer verification never automatically enables training
+            eligible = False
+
+            payload: Dict[str, Any] = {
+                "status": status,
+                "verification_status": v_upper,
+                "verifier_notes": verifier_notes,
+                "verified_by": verified_by,
+                "verified_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                "eligible_for_training": eligible
+            }
+            if clean_label:
+                payload["verified_label"] = clean_label
+
+            client.table("analysis_feedback").update(payload).eq("id", feedback_id).execute()
+            logger.info(f"Verified feedback '{feedback_id}' in Supabase: status={status}, label={clean_label}, eligible_for_training={eligible}")
+            return True
+        except Exception as e:
+            logger.error(f"Failed to verify feedback in Supabase: {str(e)}")
+            return False
+
+    @classmethod
+    def mark_feedback_used_for_training(cls, feedback_ids: List[str], dataset_version: str) -> bool:
+        """
+        Updates verified feedback records to USED_FOR_TRAINING when included in a dataset batch.
+        """
+        try:
+            client = SupabaseService.get_client()
+            payload = {
+                "status": "USED_FOR_TRAINING",
+                "dataset_version": dataset_version
+            }
+            for fid in feedback_ids:
+                client.table("analysis_feedback").update(payload).eq("id", fid).execute()
+            logger.info(f"Marked {len(feedback_ids)} feedback records as USED_FOR_TRAINING ({dataset_version})")
+            return True
+        except Exception as e:
+            logger.error(f"Failed to mark feedback as used for training in Supabase: {str(e)}")
+            return False
+
+    @classmethod
+    def get_verified_training_dataset(cls) -> List[Dict[str, Any]]:
+        """
+        Retrieves only expert-verified feedback records eligible for model fine-tuning or evaluation datasets.
+        Unverified records are strictly excluded.
+        """
+        try:
+            client = SupabaseService.get_client()
+            res = client.table("analysis_feedback").select("*").eq("eligible_for_training", True).execute()
+            return res.data or []
+        except Exception as e:
+            logger.error(f"Failed to fetch verified training dataset from Supabase: {str(e)}")
+            return []
+
+

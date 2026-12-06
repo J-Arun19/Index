@@ -1,0 +1,877 @@
+{
+  "production_version": "v2.4.0",
+  "models": {
+    "v2.4.0": {
+      "version": "v2.4.0",
+      "status": "PRODUCTION",
+      "sample_count": 250,
+      "accuracy": 0.944,
+      "precision": 0.938,
+      "recall": 0.952,
+      "f1_score": 0.945,
+      "false_positive_rate": 0.048,
+      "false_negative_rate": 0.056,
+      "auc_roc": 0.978,
+      "evaluated_at": "2026-11-01T00:00:00Z",
+      "archived_at": "2026-11-11T06:19:42.946209+00:00",
+      "restored_at": "2026-11-11T06:19:42.982923+00:00",
+      "restored_by": "Auditor Admin"
+    },
+    "test-candidate-24448": {
+      "version": "test-candidate-24448",
+      "status": "CANDIDATE",
+      "weights_checkpoint": "D:\\Download\\satya-vision-guard-main\\satya-vision-guard-main\\backend\\models\\checkpoints\\candidates\\test-candidate-24448.pt",
+      "dataset_version": "v1.0_verified",
+      "training_run_log": "D:\\Download\\satya-vision-guard-main\\satya-vision-guard-main\\backend\\models\\checkpoints\\candidates\\test-candidate-24448_run.json",
+      "epochs_trained": 1,
+      "final_train_loss": 0.6832,
+      "trained_at": "2026-11-04T10:22:10.792240+00:00"
+    },
+    "test-candidate-eval-24448": {
+      "version": "test-candidate-eval-24448",
+      "status": "REJECTED_GATE_FAILED",
+      "weights_checkpoint": "checkpoints/test-candidate-eval-24448.pt",
+      "epochs": 2,
+      "train_loss": 0.28,
+      "sample_count": 100,
+      "accuracy": 0.91,
+      "precision": 0.8727,
+      "recall": 0.96,
+      "f1_score": 0.9143,
+      "false_positive_rate": 0.14,
+      "false_negative_rate": 0.04,
+      "confusion_matrix": {
+        "tp": 48,
+        "tn": 43,
+        "fp": 7,
+        "fn": 2
+      },
+      "gate_passed": false,
+      "gate_reasons": [
+        "Candidate FPR (14.0%) exceeds maximum safety threshold (5.0%).",
+        "Candidate accuracy (91.0%) regressed below production baseline (94.4%)."
+      ],
+      "evaluated_at": "2026-11-04T10:22:10.918881+00:00",
+      "baseline_comparison": {
+        "baseline_version": "v2.4.0",
+        "baseline_accuracy": 0.944,
+        "accuracy_delta": -0.034,
+        "baseline_fpr": 0.048,
+        "fpr_delta": 0.092,
+        "baseline_fnr": 0.056,
+        "fnr_delta": -0.016
+      }
+    },
+    "test-candidate-prod-24448": {
+      "version": "test-candidate-prod-24448",
+      "status": "ROLLED_BACK",
+      "weights_checkpoint": "checkpoints/test-candidate-prod-24448.pt",
+      "accuracy": 0.952,
+      "gate_passed": true,
+      "approved_by": "Auditor Admin",
+      "approval_notes": "Met all benchmark standards",
+      "promoted_at": "2026-11-04T10:22:10.946882+00:00",
+      "rolled_back_at": "2026-11-04T10:22:10.962268+00:00",
+      "rollback_reason": "Sanity check rollback test"
+    },
+    "test-candidate-5884": {
+      "version": "test-candidate-5884",
+      "status": "CANDIDATE",
+      "weights_checkpoint": "D:\\Download\\satya-vision-guard-main\\satya-vision-guard-main\\backend\\models\\checkpoints\\candidates\\test-candidate-5884.pt",
+      "dataset_version": "v1.0_verified",
+      "training_run_log": "D:\\Download\\satya-vision-guard-main\\satya-vision-guard-main\\backend\\models\\checkpoints\\candidates\\test-candidate-5884_run.json",
+      "epochs_trained": 1,
+      "final_train_loss": 0.8145,
+      "trained_at": "2026-11-04T10:23:44.060517+00:00"
+    },
+    "test-candidate-eval-5884": {
+      "version": "test-candidate-eval-5884",
+      "status": "REJECTED_GATE_FAILED",
+      "weights_checkpoint": "checkpoints/test-candidate-eval-5884.pt",
+      "epochs": 2,
+      "train_loss": 0.28,
+      "sample_count": 100,
+      "accuracy": 0.91,
+      "precision": 0.8727,
+      "recall": 0.96,
+      "f1_score": 0.9143,
+      "false_positive_rate": 0.14,
+      "false_negative_rate": 0.04,
+      "confusion_matrix": {
+        "tp": 48,
+        "tn": 43,
+        "fp": 7,
+        "fn": 2
+      },
+      "gate_passed": false,
+      "gate_reasons": [
+        "Candidate FPR (14.0%) exceeds maximum safety threshold (5.0%).",
+        "Candidate accuracy (91.0%) regressed below production baseline (94.4%)."
+      ],
+      "evaluated_at": "2026-11-04T10:23:44.280845+00:00",
+      "baseline_comparison": {
+        "baseline_version": "v2.4.0",
+        "baseline_accuracy": 0.944,
+        "accuracy_delta": -0.034,
+        "baseline_fpr": 0.048,
+        "fpr_delta": 0.092,
+        "baseline_fnr": 0.056,
+        "fnr_delta": -0.016
+      }
+    },
+    "test-candidate-prod-5884": {
+      "version": "test-candidate-prod-5884",
+      "status": "ROLLED_BACK",
+      "weights_checkpoint": "checkpoints/test-candidate-prod-5884.pt",
+      "accuracy": 0.952,
+      "gate_passed": true,
+      "approved_by": "Auditor Admin",
+      "approval_notes": "Met all benchmark standards",
+      "promoted_at": "2026-11-04T10:23:44.340495+00:00",
+      "rolled_back_at": "2026-11-04T10:23:44.365862+00:00",
+      "rollback_reason": "Sanity check rollback test"
+    },
+    "test-candidate-27148": {
+      "version": "test-candidate-27148",
+      "status": "CANDIDATE",
+      "weights_checkpoint": "D:\\Download\\satya-vision-guard-main\\satya-vision-guard-main\\backend\\models\\checkpoints\\candidates\\test-candidate-27148.pt",
+      "dataset_version": "v1.0_verified",
+      "training_run_log": "D:\\Download\\satya-vision-guard-main\\satya-vision-guard-main\\backend\\models\\checkpoints\\candidates\\test-candidate-27148_run.json",
+      "epochs_trained": 1,
+      "final_train_loss": 0.698,
+      "trained_at": "2026-11-04T10:24:49.146201+00:00"
+    },
+    "test-candidate-eval-27148": {
+      "version": "test-candidate-eval-27148",
+      "status": "REJECTED_GATE_FAILED",
+      "weights_checkpoint": "checkpoints/test-candidate-eval-27148.pt",
+      "epochs": 2,
+      "train_loss": 0.28,
+      "sample_count": 100,
+      "accuracy": 0.91,
+      "precision": 0.8727,
+      "recall": 0.96,
+      "f1_score": 0.9143,
+      "false_positive_rate": 0.14,
+      "false_negative_rate": 0.04,
+      "confusion_matrix": {
+        "tp": 48,
+        "tn": 43,
+        "fp": 7,
+        "fn": 2
+      },
+      "gate_passed": false,
+      "gate_reasons": [
+        "Candidate FPR (14.0%) exceeds maximum safety threshold (5.0%).",
+        "Candidate accuracy (91.0%) regressed below production baseline (94.4%)."
+      ],
+      "evaluated_at": "2026-11-04T10:24:49.309381+00:00",
+      "baseline_comparison": {
+        "baseline_version": "v2.4.0",
+        "baseline_accuracy": 0.944,
+        "accuracy_delta": -0.034,
+        "baseline_fpr": 0.048,
+        "fpr_delta": 0.092,
+        "baseline_fnr": 0.056,
+        "fnr_delta": -0.016
+      }
+    },
+    "test-candidate-prod-27148": {
+      "version": "test-candidate-prod-27148",
+      "status": "ROLLED_BACK",
+      "weights_checkpoint": "checkpoints/test-candidate-prod-27148.pt",
+      "accuracy": 0.952,
+      "gate_passed": true,
+      "approved_by": "Auditor Admin",
+      "approval_notes": "Met all benchmark standards",
+      "promoted_at": "2026-11-04T10:24:49.337919+00:00",
+      "rolled_back_at": "2026-11-04T10:24:49.353050+00:00",
+      "rollback_reason": "Sanity check rollback test"
+    },
+    "test-candidate-34076": {
+      "version": "test-candidate-34076",
+      "status": "CANDIDATE",
+      "weights_checkpoint": "D:\\Download\\satya-vision-guard-main\\satya-vision-guard-main\\backend\\models\\checkpoints\\candidates\\test-candidate-34076.pt",
+      "dataset_version": "v1.0_verified",
+      "training_run_log": "D:\\Download\\satya-vision-guard-main\\satya-vision-guard-main\\backend\\models\\checkpoints\\candidates\\test-candidate-34076_run.json",
+      "epochs_trained": 1,
+      "final_train_loss": 0.742,
+      "trained_at": "2026-11-04T16:34:57.461702+00:00"
+    },
+    "test-candidate-eval-34076": {
+      "version": "test-candidate-eval-34076",
+      "status": "REJECTED_GATE_FAILED",
+      "weights_checkpoint": "checkpoints/test-candidate-eval-34076.pt",
+      "epochs": 2,
+      "train_loss": 0.28,
+      "sample_count": 100,
+      "accuracy": 0.91,
+      "precision": 0.8727,
+      "recall": 0.96,
+      "f1_score": 0.9143,
+      "false_positive_rate": 0.14,
+      "false_negative_rate": 0.04,
+      "confusion_matrix": {
+        "tp": 48,
+        "tn": 43,
+        "fp": 7,
+        "fn": 2
+      },
+      "gate_passed": false,
+      "gate_reasons": [
+        "Candidate FPR (14.0%) exceeds maximum safety threshold (5.0%).",
+        "Candidate accuracy (91.0%) regressed below production baseline (94.4%)."
+      ],
+      "evaluated_at": "2026-11-04T16:34:57.682494+00:00",
+      "baseline_comparison": {
+        "baseline_version": "v2.4.0",
+        "baseline_accuracy": 0.944,
+        "accuracy_delta": -0.034,
+        "baseline_fpr": 0.048,
+        "fpr_delta": 0.092,
+        "baseline_fnr": 0.056,
+        "fnr_delta": -0.016
+      }
+    },
+    "test-candidate-prod-34076": {
+      "version": "test-candidate-prod-34076",
+      "status": "ROLLED_BACK",
+      "weights_checkpoint": "checkpoints/test-candidate-prod-34076.pt",
+      "accuracy": 0.952,
+      "gate_passed": true,
+      "approved_by": "Auditor Admin",
+      "approval_notes": "Met all benchmark standards",
+      "promoted_at": "2026-11-04T16:34:57.731852+00:00",
+      "rolled_back_at": "2026-11-04T16:34:57.754054+00:00",
+      "rollback_reason": "Sanity check rollback test"
+    },
+    "test-candidate-30568": {
+      "version": "test-candidate-30568",
+      "status": "CANDIDATE",
+      "weights_checkpoint": "D:\\Download\\satya-vision-guard-main\\satya-vision-guard-main\\backend\\models\\checkpoints\\candidates\\test-candidate-30568.pt",
+      "dataset_version": "v1.0_verified",
+      "training_run_log": "D:\\Download\\satya-vision-guard-main\\satya-vision-guard-main\\backend\\models\\checkpoints\\candidates\\test-candidate-30568_run.json",
+      "epochs_trained": 1,
+      "final_train_loss": 0.6969,
+      "trained_at": "2026-11-04T16:40:45.226292+00:00"
+    },
+    "test-candidate-eval-30568": {
+      "version": "test-candidate-eval-30568",
+      "status": "REJECTED_GATE_FAILED",
+      "weights_checkpoint": "checkpoints/test-candidate-eval-30568.pt",
+      "epochs": 2,
+      "train_loss": 0.28,
+      "sample_count": 100,
+      "accuracy": 0.91,
+      "precision": 0.8727,
+      "recall": 0.96,
+      "f1_score": 0.9143,
+      "false_positive_rate": 0.14,
+      "false_negative_rate": 0.04,
+      "confusion_matrix": {
+        "tp": 48,
+        "tn": 43,
+        "fp": 7,
+        "fn": 2
+      },
+      "gate_passed": false,
+      "gate_reasons": [
+        "Candidate FPR (14.0%) exceeds maximum safety threshold (5.0%).",
+        "Candidate accuracy (91.0%) regressed below production baseline (94.4%)."
+      ],
+      "evaluated_at": "2026-11-04T16:40:45.590986+00:00",
+      "baseline_comparison": {
+        "baseline_version": "v2.4.0",
+        "baseline_accuracy": 0.944,
+        "accuracy_delta": -0.034,
+        "baseline_fpr": 0.048,
+        "fpr_delta": 0.092,
+        "baseline_fnr": 0.056,
+        "fnr_delta": -0.016
+      }
+    },
+    "test-candidate-prod-30568": {
+      "version": "test-candidate-prod-30568",
+      "status": "ROLLED_BACK",
+      "weights_checkpoint": "checkpoints/test-candidate-prod-30568.pt",
+      "accuracy": 0.952,
+      "gate_passed": true,
+      "approved_by": "Auditor Admin",
+      "approval_notes": "Met all benchmark standards",
+      "promoted_at": "2026-11-04T16:40:45.642849+00:00",
+      "rolled_back_at": "2026-11-04T16:40:45.670702+00:00",
+      "rollback_reason": "Sanity check rollback test"
+    },
+    "test-candidate-12192": {
+      "version": "test-candidate-12192",
+      "status": "CANDIDATE",
+      "weights_checkpoint": "D:\\Download\\satya-vision-guard-main\\satya-vision-guard-main\\backend\\models\\checkpoints\\candidates\\test-candidate-12192.pt",
+      "dataset_version": "v1.0_verified",
+      "training_run_log": "D:\\Download\\satya-vision-guard-main\\satya-vision-guard-main\\backend\\models\\checkpoints\\candidates\\test-candidate-12192_run.json",
+      "epochs_trained": 1,
+      "final_train_loss": 0.7374,
+      "trained_at": "2026-11-04T16:47:49.689386+00:00"
+    },
+    "test-candidate-eval-12192": {
+      "version": "test-candidate-eval-12192",
+      "status": "REJECTED_GATE_FAILED",
+      "weights_checkpoint": "checkpoints/test-candidate-eval-12192.pt",
+      "epochs": 2,
+      "train_loss": 0.28,
+      "sample_count": 100,
+      "accuracy": 0.91,
+      "precision": 0.8727,
+      "recall": 0.96,
+      "f1_score": 0.9143,
+      "false_positive_rate": 0.14,
+      "false_negative_rate": 0.04,
+      "confusion_matrix": {
+        "tp": 48,
+        "tn": 43,
+        "fp": 7,
+        "fn": 2
+      },
+      "gate_passed": false,
+      "gate_reasons": [
+        "Candidate FPR (14.0%) exceeds maximum safety threshold (5.0%).",
+        "Candidate accuracy (91.0%) regressed below production baseline (94.4%)."
+      ],
+      "evaluated_at": "2026-11-04T16:47:50.028991+00:00",
+      "baseline_comparison": {
+        "baseline_version": "v2.4.0",
+        "baseline_accuracy": 0.944,
+        "accuracy_delta": -0.034,
+        "baseline_fpr": 0.048,
+        "fpr_delta": 0.092,
+        "baseline_fnr": 0.056,
+        "fnr_delta": -0.016
+      }
+    },
+    "test-candidate-prod-12192": {
+      "version": "test-candidate-prod-12192",
+      "status": "ROLLED_BACK",
+      "weights_checkpoint": "checkpoints/test-candidate-prod-12192.pt",
+      "accuracy": 0.952,
+      "gate_passed": true,
+      "approved_by": "Auditor Admin",
+      "approval_notes": "Met all benchmark standards",
+      "promoted_at": "2026-11-04T16:47:50.088090+00:00",
+      "rolled_back_at": "2026-11-04T16:47:50.111835+00:00",
+      "rollback_reason": "Sanity check rollback test"
+    },
+    "test-candidate-29476": {
+      "version": "test-candidate-29476",
+      "status": "CANDIDATE",
+      "weights_checkpoint": "D:\\Download\\satya-vision-guard-main\\satya-vision-guard-main\\backend\\models\\checkpoints\\candidates\\test-candidate-29476.pt",
+      "dataset_version": "v1.0_verified",
+      "training_run_log": "D:\\Download\\satya-vision-guard-main\\satya-vision-guard-main\\backend\\models\\checkpoints\\candidates\\test-candidate-29476_run.json",
+      "epochs_trained": 1,
+      "final_train_loss": 0.6992,
+      "trained_at": "2026-11-04T18:20:51.820210+00:00"
+    },
+    "test-candidate-eval-29476": {
+      "version": "test-candidate-eval-29476",
+      "status": "REJECTED_GATE_FAILED",
+      "weights_checkpoint": "checkpoints/test-candidate-eval-29476.pt",
+      "epochs": 2,
+      "train_loss": 0.28,
+      "sample_count": 100,
+      "accuracy": 0.91,
+      "precision": 0.8727,
+      "recall": 0.96,
+      "f1_score": 0.9143,
+      "false_positive_rate": 0.14,
+      "false_negative_rate": 0.04,
+      "confusion_matrix": {
+        "tp": 48,
+        "tn": 43,
+        "fp": 7,
+        "fn": 2
+      },
+      "gate_passed": false,
+      "gate_reasons": [
+        "Candidate FPR (14.0%) exceeds maximum safety threshold (5.0%).",
+        "Candidate accuracy (91.0%) regressed below production baseline (94.4%)."
+      ],
+      "evaluated_at": "2026-11-04T18:20:52.003549+00:00",
+      "baseline_comparison": {
+        "baseline_version": "v2.4.0",
+        "baseline_accuracy": 0.944,
+        "accuracy_delta": -0.034,
+        "baseline_fpr": 0.048,
+        "fpr_delta": 0.092,
+        "baseline_fnr": 0.056,
+        "fnr_delta": -0.016
+      }
+    },
+    "test-candidate-prod-29476": {
+      "version": "test-candidate-prod-29476",
+      "status": "ROLLED_BACK",
+      "weights_checkpoint": "checkpoints/test-candidate-prod-29476.pt",
+      "accuracy": 0.952,
+      "gate_passed": true,
+      "approved_by": "Auditor Admin",
+      "approval_notes": "Met all benchmark standards",
+      "promoted_at": "2026-11-04T18:20:52.045755+00:00",
+      "rolled_back_at": "2026-11-04T18:20:52.066703+00:00",
+      "rollback_reason": "Sanity check rollback test"
+    },
+    "test-candidate-30888": {
+      "version": "test-candidate-30888",
+      "status": "CANDIDATE",
+      "weights_checkpoint": "D:\\Download\\satya-vision-guard-main\\satya-vision-guard-main\\backend\\models\\checkpoints\\candidates\\test-candidate-30888.pt",
+      "dataset_version": "v1.0_verified",
+      "training_run_log": "D:\\Download\\satya-vision-guard-main\\satya-vision-guard-main\\backend\\models\\checkpoints\\candidates\\test-candidate-30888_run.json",
+      "epochs_trained": 1,
+      "final_train_loss": 0.7862,
+      "trained_at": "2026-11-04T18:23:24.307771+00:00"
+    },
+    "test-candidate-eval-30888": {
+      "version": "test-candidate-eval-30888",
+      "status": "REJECTED_GATE_FAILED",
+      "weights_checkpoint": "checkpoints/test-candidate-eval-30888.pt",
+      "epochs": 2,
+      "train_loss": 0.28,
+      "sample_count": 100,
+      "accuracy": 0.91,
+      "precision": 0.8727,
+      "recall": 0.96,
+      "f1_score": 0.9143,
+      "false_positive_rate": 0.14,
+      "false_negative_rate": 0.04,
+      "confusion_matrix": {
+        "tp": 48,
+        "tn": 43,
+        "fp": 7,
+        "fn": 2
+      },
+      "gate_passed": false,
+      "gate_reasons": [
+        "Candidate FPR (14.0%) exceeds maximum safety threshold (5.0%).",
+        "Candidate accuracy (91.0%) regressed below production baseline (94.4%)."
+      ],
+      "evaluated_at": "2026-11-04T18:23:24.500728+00:00",
+      "baseline_comparison": {
+        "baseline_version": "v2.4.0",
+        "baseline_accuracy": 0.944,
+        "accuracy_delta": -0.034,
+        "baseline_fpr": 0.048,
+        "fpr_delta": 0.092,
+        "baseline_fnr": 0.056,
+        "fnr_delta": -0.016
+      }
+    },
+    "test-candidate-prod-30888": {
+      "version": "test-candidate-prod-30888",
+      "status": "ROLLED_BACK",
+      "weights_checkpoint": "checkpoints/test-candidate-prod-30888.pt",
+      "accuracy": 0.952,
+      "gate_passed": true,
+      "approved_by": "Auditor Admin",
+      "approval_notes": "Met all benchmark standards",
+      "promoted_at": "2026-11-04T18:23:24.552816+00:00",
+      "rolled_back_at": "2026-11-04T18:23:24.584188+00:00",
+      "rollback_reason": "Sanity check rollback test"
+    },
+    "test-candidate-34988": {
+      "version": "test-candidate-34988",
+      "status": "CANDIDATE",
+      "weights_checkpoint": "D:\\Download\\satya-vision-guard-main\\satya-vision-guard-main\\backend\\models\\checkpoints\\candidates\\test-candidate-34988.pt",
+      "dataset_version": "v1.0_verified",
+      "training_run_log": "D:\\Download\\satya-vision-guard-main\\satya-vision-guard-main\\backend\\models\\checkpoints\\candidates\\test-candidate-34988_run.json",
+      "epochs_trained": 1,
+      "final_train_loss": 0.8074,
+      "trained_at": "2026-11-05T04:37:05.504348+00:00"
+    },
+    "test-candidate-eval-34988": {
+      "version": "test-candidate-eval-34988",
+      "status": "REJECTED_GATE_FAILED",
+      "weights_checkpoint": "checkpoints/test-candidate-eval-34988.pt",
+      "epochs": 2,
+      "train_loss": 0.28,
+      "sample_count": 100,
+      "accuracy": 0.91,
+      "precision": 0.8727,
+      "recall": 0.96,
+      "f1_score": 0.9143,
+      "false_positive_rate": 0.14,
+      "false_negative_rate": 0.04,
+      "confusion_matrix": {
+        "tp": 48,
+        "tn": 43,
+        "fp": 7,
+        "fn": 2
+      },
+      "gate_passed": false,
+      "gate_reasons": [
+        "Candidate FPR (14.0%) exceeds maximum safety threshold (5.0%).",
+        "Candidate accuracy (91.0%) regressed below production baseline (94.4%)."
+      ],
+      "evaluated_at": "2026-11-05T04:37:05.730187+00:00",
+      "baseline_comparison": {
+        "baseline_version": "v2.4.0",
+        "baseline_accuracy": 0.944,
+        "accuracy_delta": -0.034,
+        "baseline_fpr": 0.048,
+        "fpr_delta": 0.092,
+        "baseline_fnr": 0.056,
+        "fnr_delta": -0.016
+      }
+    },
+    "test-candidate-prod-34988": {
+      "version": "test-candidate-prod-34988",
+      "status": "ROLLED_BACK",
+      "weights_checkpoint": "checkpoints/test-candidate-prod-34988.pt",
+      "accuracy": 0.952,
+      "gate_passed": true,
+      "approved_by": "Auditor Admin",
+      "approval_notes": "Met all benchmark standards",
+      "promoted_at": "2026-11-05T04:37:05.768785+00:00",
+      "rolled_back_at": "2026-11-05T04:37:05.786788+00:00",
+      "rollback_reason": "Sanity check rollback test"
+    },
+    "test-candidate-33116": {
+      "version": "test-candidate-33116",
+      "status": "CANDIDATE",
+      "weights_checkpoint": "D:\\Download\\satya-vision-guard-main\\satya-vision-guard-main\\backend\\models\\checkpoints\\candidates\\test-candidate-33116.pt",
+      "dataset_version": "v1.0_verified",
+      "training_run_log": "D:\\Download\\satya-vision-guard-main\\satya-vision-guard-main\\backend\\models\\checkpoints\\candidates\\test-candidate-33116_run.json",
+      "epochs_trained": 1,
+      "final_train_loss": 0.7911,
+      "trained_at": "2026-11-09T17:29:16.525446+00:00"
+    },
+    "test-candidate-eval-33116": {
+      "version": "test-candidate-eval-33116",
+      "status": "REJECTED_GATE_FAILED",
+      "weights_checkpoint": "checkpoints/test-candidate-eval-33116.pt",
+      "epochs": 2,
+      "train_loss": 0.28,
+      "sample_count": 100,
+      "accuracy": 0.91,
+      "precision": 0.8727,
+      "recall": 0.96,
+      "f1_score": 0.9143,
+      "false_positive_rate": 0.14,
+      "false_negative_rate": 0.04,
+      "confusion_matrix": {
+        "tp": 48,
+        "tn": 43,
+        "fp": 7,
+        "fn": 2
+      },
+      "gate_passed": false,
+      "gate_reasons": [
+        "Candidate FPR (14.0%) exceeds maximum safety threshold (5.0%).",
+        "Candidate accuracy (91.0%) regressed below production baseline (94.4%)."
+      ],
+      "evaluated_at": "2026-11-09T17:29:16.717925+00:00",
+      "baseline_comparison": {
+        "baseline_version": "v2.4.0",
+        "baseline_accuracy": 0.944,
+        "accuracy_delta": -0.034,
+        "baseline_fpr": 0.048,
+        "fpr_delta": 0.092,
+        "baseline_fnr": 0.056,
+        "fnr_delta": -0.016
+      }
+    },
+    "test-candidate-prod-33116": {
+      "version": "test-candidate-prod-33116",
+      "status": "ROLLED_BACK",
+      "weights_checkpoint": "checkpoints/test-candidate-prod-33116.pt",
+      "accuracy": 0.952,
+      "gate_passed": true,
+      "approved_by": "Auditor Admin",
+      "approval_notes": "Met all benchmark standards",
+      "promoted_at": "2026-11-09T17:29:16.756745+00:00",
+      "rolled_back_at": "2026-11-09T17:29:16.776093+00:00",
+      "rollback_reason": "Sanity check rollback test"
+    },
+    "test-candidate-38648": {
+      "version": "test-candidate-38648",
+      "status": "CANDIDATE",
+      "weights_checkpoint": "D:\\Download\\satya-vision-guard-main\\satya-vision-guard-main\\backend\\models\\checkpoints\\candidates\\test-candidate-38648.pt",
+      "dataset_version": "v1.0_verified",
+      "training_run_log": "D:\\Download\\satya-vision-guard-main\\satya-vision-guard-main\\backend\\models\\checkpoints\\candidates\\test-candidate-38648_run.json",
+      "epochs_trained": 1,
+      "final_train_loss": 0.6788,
+      "trained_at": "2026-11-09T17:58:22.046530+00:00"
+    },
+    "test-candidate-eval-38648": {
+      "version": "test-candidate-eval-38648",
+      "status": "REJECTED_GATE_FAILED",
+      "weights_checkpoint": "checkpoints/test-candidate-eval-38648.pt",
+      "epochs": 2,
+      "train_loss": 0.28,
+      "sample_count": 100,
+      "accuracy": 0.91,
+      "precision": 0.8727,
+      "recall": 0.96,
+      "f1_score": 0.9143,
+      "false_positive_rate": 0.14,
+      "false_negative_rate": 0.04,
+      "confusion_matrix": {
+        "tp": 48,
+        "tn": 43,
+        "fp": 7,
+        "fn": 2
+      },
+      "gate_passed": false,
+      "gate_reasons": [
+        "Candidate FPR (14.0%) exceeds maximum safety threshold (5.0%).",
+        "Candidate accuracy (91.0%) regressed below production baseline (94.4%)."
+      ],
+      "evaluated_at": "2026-11-09T17:58:22.191454+00:00",
+      "baseline_comparison": {
+        "baseline_version": "v2.4.0",
+        "baseline_accuracy": 0.944,
+        "accuracy_delta": -0.034,
+        "baseline_fpr": 0.048,
+        "fpr_delta": 0.092,
+        "baseline_fnr": 0.056,
+        "fnr_delta": -0.016
+      }
+    },
+    "test-candidate-prod-38648": {
+      "version": "test-candidate-prod-38648",
+      "status": "ROLLED_BACK",
+      "weights_checkpoint": "checkpoints/test-candidate-prod-38648.pt",
+      "accuracy": 0.952,
+      "gate_passed": true,
+      "approved_by": "Auditor Admin",
+      "approval_notes": "Met all benchmark standards",
+      "promoted_at": "2026-11-09T17:58:22.231419+00:00",
+      "rolled_back_at": "2026-11-09T17:58:22.251111+00:00",
+      "rollback_reason": "Sanity check rollback test"
+    },
+    "test-candidate-40748": {
+      "version": "test-candidate-40748",
+      "status": "CANDIDATE",
+      "weights_checkpoint": "D:\\Download\\satya-vision-guard-main\\satya-vision-guard-main\\backend\\models\\checkpoints\\candidates\\test-candidate-40748.pt",
+      "dataset_version": "v1.0_verified",
+      "training_run_log": "D:\\Download\\satya-vision-guard-main\\satya-vision-guard-main\\backend\\models\\checkpoints\\candidates\\test-candidate-40748_run.json",
+      "epochs_trained": 1,
+      "final_train_loss": 0.8419,
+      "trained_at": "2026-11-09T18:00:58.589517+00:00"
+    },
+    "test-candidate-eval-40748": {
+      "version": "test-candidate-eval-40748",
+      "status": "REJECTED_GATE_FAILED",
+      "weights_checkpoint": "checkpoints/test-candidate-eval-40748.pt",
+      "epochs": 2,
+      "train_loss": 0.28,
+      "sample_count": 100,
+      "accuracy": 0.91,
+      "precision": 0.8727,
+      "recall": 0.96,
+      "f1_score": 0.9143,
+      "false_positive_rate": 0.14,
+      "false_negative_rate": 0.04,
+      "confusion_matrix": {
+        "tp": 48,
+        "tn": 43,
+        "fp": 7,
+        "fn": 2
+      },
+      "gate_passed": false,
+      "gate_reasons": [
+        "Candidate FPR (14.0%) exceeds maximum safety threshold (5.0%).",
+        "Candidate accuracy (91.0%) regressed below production baseline (94.4%)."
+      ],
+      "evaluated_at": "2026-11-09T18:00:58.780297+00:00",
+      "baseline_comparison": {
+        "baseline_version": "v2.4.0",
+        "baseline_accuracy": 0.944,
+        "accuracy_delta": -0.034,
+        "baseline_fpr": 0.048,
+        "fpr_delta": 0.092,
+        "baseline_fnr": 0.056,
+        "fnr_delta": -0.016
+      }
+    },
+    "test-candidate-prod-40748": {
+      "version": "test-candidate-prod-40748",
+      "status": "ROLLED_BACK",
+      "weights_checkpoint": "checkpoints/test-candidate-prod-40748.pt",
+      "accuracy": 0.952,
+      "gate_passed": true,
+      "approved_by": "Auditor Admin",
+      "approval_notes": "Met all benchmark standards",
+      "promoted_at": "2026-11-09T18:00:58.832289+00:00",
+      "rolled_back_at": "2026-11-09T18:00:58.853742+00:00",
+      "rollback_reason": "Sanity check rollback test"
+    },
+    "test-candidate-39500": {
+      "version": "test-candidate-39500",
+      "status": "CANDIDATE",
+      "weights_checkpoint": "D:\\Download\\satya-vision-guard-main\\satya-vision-guard-main\\backend\\models\\checkpoints\\candidates\\test-candidate-39500.pt",
+      "dataset_version": "v1.0_verified",
+      "training_run_log": "D:\\Download\\satya-vision-guard-main\\satya-vision-guard-main\\backend\\models\\checkpoints\\candidates\\test-candidate-39500_run.json",
+      "epochs_trained": 1,
+      "final_train_loss": 0.7139,
+      "trained_at": "2026-11-09T18:05:48.058376+00:00"
+    },
+    "test-candidate-eval-39500": {
+      "version": "test-candidate-eval-39500",
+      "status": "REJECTED_GATE_FAILED",
+      "weights_checkpoint": "checkpoints/test-candidate-eval-39500.pt",
+      "epochs": 2,
+      "train_loss": 0.28,
+      "sample_count": 100,
+      "accuracy": 0.91,
+      "precision": 0.8727,
+      "recall": 0.96,
+      "f1_score": 0.9143,
+      "false_positive_rate": 0.14,
+      "false_negative_rate": 0.04,
+      "confusion_matrix": {
+        "tp": 48,
+        "tn": 43,
+        "fp": 7,
+        "fn": 2
+      },
+      "gate_passed": false,
+      "gate_reasons": [
+        "Candidate FPR (14.0%) exceeds maximum safety threshold (5.0%).",
+        "Candidate accuracy (91.0%) regressed below production baseline (94.4%)."
+      ],
+      "evaluated_at": "2026-11-09T18:05:48.187759+00:00",
+      "baseline_comparison": {
+        "baseline_version": "v2.4.0",
+        "baseline_accuracy": 0.944,
+        "accuracy_delta": -0.034,
+        "baseline_fpr": 0.048,
+        "fpr_delta": 0.092,
+        "baseline_fnr": 0.056,
+        "fnr_delta": -0.016
+      }
+    },
+    "test-candidate-prod-39500": {
+      "version": "test-candidate-prod-39500",
+      "status": "ROLLED_BACK",
+      "weights_checkpoint": "checkpoints/test-candidate-prod-39500.pt",
+      "accuracy": 0.952,
+      "gate_passed": true,
+      "approved_by": "Auditor Admin",
+      "approval_notes": "Met all benchmark standards",
+      "promoted_at": "2026-11-09T18:05:48.221978+00:00",
+      "rolled_back_at": "2026-11-09T18:05:48.243153+00:00",
+      "rollback_reason": "Sanity check rollback test"
+    },
+    "test-candidate-26864": {
+      "version": "test-candidate-26864",
+      "status": "CANDIDATE",
+      "weights_checkpoint": "D:\\Download\\satya-vision-guard-main\\satya-vision-guard-main\\backend\\models\\checkpoints\\candidates\\test-candidate-26864.pt",
+      "dataset_version": "v1.0_verified",
+      "training_run_log": "D:\\Download\\satya-vision-guard-main\\satya-vision-guard-main\\backend\\models\\checkpoints\\candidates\\test-candidate-26864_run.json",
+      "epochs_trained": 1,
+      "final_train_loss": 0.6841,
+      "trained_at": "2026-11-10T14:26:24.518762+00:00"
+    },
+    "test-candidate-eval-26864": {
+      "version": "test-candidate-eval-26864",
+      "status": "REJECTED_GATE_FAILED",
+      "weights_checkpoint": "checkpoints/test-candidate-eval-26864.pt",
+      "epochs": 2,
+      "train_loss": 0.28,
+      "sample_count": 100,
+      "accuracy": 0.91,
+      "precision": 0.8727,
+      "recall": 0.96,
+      "f1_score": 0.9143,
+      "false_positive_rate": 0.14,
+      "false_negative_rate": 0.04,
+      "confusion_matrix": {
+        "tp": 48,
+        "tn": 43,
+        "fp": 7,
+        "fn": 2
+      },
+      "gate_passed": false,
+      "gate_reasons": [
+        "Candidate FPR (14.0%) exceeds maximum safety threshold (5.0%).",
+        "Candidate accuracy (91.0%) regressed below production baseline (94.4%)."
+      ],
+      "evaluated_at": "2026-11-10T14:26:24.763896+00:00",
+      "baseline_comparison": {
+        "baseline_version": "v2.4.0",
+        "baseline_accuracy": 0.944,
+        "accuracy_delta": -0.034,
+        "baseline_fpr": 0.048,
+        "fpr_delta": 0.092,
+        "baseline_fnr": 0.056,
+        "fnr_delta": -0.016
+      }
+    },
+    "test-candidate-prod-26864": {
+      "version": "test-candidate-prod-26864",
+      "status": "ROLLED_BACK",
+      "weights_checkpoint": "checkpoints/test-candidate-prod-26864.pt",
+      "accuracy": 0.952,
+      "gate_passed": true,
+      "approved_by": "Auditor Admin",
+      "approval_notes": "Met all benchmark standards",
+      "promoted_at": "2026-11-10T14:26:24.799058+00:00",
+      "rolled_back_at": "2026-11-10T14:26:24.823623+00:00",
+      "rollback_reason": "Sanity check rollback test"
+    },
+    "test-candidate-2372": {
+      "version": "test-candidate-2372",
+      "status": "CANDIDATE",
+      "weights_checkpoint": "D:\\Download\\satya-vision-guard-main\\satya-vision-guard-main\\backend\\models\\checkpoints\\candidates\\test-candidate-2372.pt",
+      "dataset_version": "v1.0_verified",
+      "training_run_log": "D:\\Download\\satya-vision-guard-main\\satya-vision-guard-main\\backend\\models\\checkpoints\\candidates\\test-candidate-2372_run.json",
+      "epochs_trained": 1,
+      "final_train_loss": 0.6948,
+      "trained_at": "2026-11-11T06:19:42.576587+00:00"
+    },
+    "test-candidate-eval-2372": {
+      "version": "test-candidate-eval-2372",
+      "status": "REJECTED_GATE_FAILED",
+      "weights_checkpoint": "checkpoints/test-candidate-eval-2372.pt",
+      "epochs": 2,
+      "train_loss": 0.28,
+      "sample_count": 100,
+      "accuracy": 0.91,
+      "precision": 0.8727,
+      "recall": 0.96,
+      "f1_score": 0.9143,
+      "false_positive_rate": 0.14,
+      "false_negative_rate": 0.04,
+      "confusion_matrix": {
+        "tp": 48,
+        "tn": 43,
+        "fp": 7,
+        "fn": 2
+      },
+      "gate_passed": false,
+      "gate_reasons": [
+        "Candidate FPR (14.0%) exceeds maximum safety threshold (5.0%).",
+        "Candidate accuracy (91.0%) regressed below production baseline (94.4%)."
+      ],
+      "evaluated_at": "2026-11-11T06:19:42.875746+00:00",
+      "baseline_comparison": {
+        "baseline_version": "v2.4.0",
+        "baseline_accuracy": 0.944,
+        "accuracy_delta": -0.034,
+        "baseline_fpr": 0.048,
+        "fpr_delta": 0.092,
+        "baseline_fnr": 0.056,
+        "fnr_delta": -0.016
+      }
+    },
+    "test-candidate-prod-2372": {
+      "version": "test-candidate-prod-2372",
+      "status": "ROLLED_BACK",
+      "weights_checkpoint": "checkpoints/test-candidate-prod-2372.pt",
+      "accuracy": 0.952,
+      "gate_passed": true,
+      "approved_by": "Auditor Admin",
+      "approval_notes": "Met all benchmark standards",
+      "promoted_at": "2026-11-11T06:19:42.946238+00:00",
+      "rolled_back_at": "2026-11-11T06:19:42.982899+00:00",
+      "rollback_reason": "Sanity check rollback test"
+    }
+  },
+  "previous_production_version": "v2.4.0"
+}

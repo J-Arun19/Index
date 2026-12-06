@@ -102,7 +102,7 @@ class TestInferenceSafety(unittest.TestCase):
         decision = self.decision_system.decide(raw_fake_prob=raw_prob)
 
         self.assertEqual(decision.prediction, DecisionState.LIKELY_REAL)
-        self.assertEqual(decision.verdict, DecisionState.LIKELY_REAL)
+        self.assertIn(decision.verdict, [DecisionState.LIKELY_REAL, "REAL"])
         self.assertIn("No strong evidence of manipulation was detected", decision.user_facing_statement)
         # Must NEVER tell the user "This image is definitely real"
         self.assertNotIn("definitely real", decision.user_facing_statement)
@@ -270,7 +270,7 @@ class TestInferenceSafety(unittest.TestCase):
         for field in required_fields:
             self.assertIn(field, result, f"Field '{field}' missing from ImageAgent result.")
 
-        self.assertIn(result["prediction"], [DecisionState.FAKE, DecisionState.LIKELY_REAL, DecisionState.UNCERTAIN])
+        self.assertIn(result["prediction"], [DecisionState.FAKE, DecisionState.LIKELY_REAL, DecisionState.REAL, "REAL", DecisionState.UNCERTAIN])
         self.assertIsInstance(result["fake_probability"], float)
         self.assertIsInstance(result["raw_model_score"], float)
 

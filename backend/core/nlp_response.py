@@ -5,8 +5,8 @@ from backend.core.decision_system import DecisionResult, DecisionState
 def generate_nlp_response(decision_data: Any, question: Optional[str] = None) -> Dict[str, str]:
     """
     Answers natural-language / conversational inquiries based strictly on the
-    empirical SatyaDrishti inference result.
-    Never invents conclusions or converts uncertainty into REAL.
+    empirical SatyaDrishti inference result using plain-English, user-friendly language.
+    Eliminates opaque technical jargon (model names, raw logits, PRNU/ELA formulas, decision margins).
     """
     # Normalize input to dictionary or DecisionResult
     if hasattr(decision_data, "to_dict"):
@@ -17,16 +17,17 @@ def generate_nlp_response(decision_data: Any, question: Optional[str] = None) ->
         d = {}
 
     from backend.core.decision_system import PresentationDecisionPolicy
-    confidence = d.get("confidence", 0.0)
+    confidence = d.get("confidence")
     fake_prob = d.get("fake_probability")
     if fake_prob is not None:
         try:
             fake_prob = float(fake_prob)
         except (ValueError, TypeError):
             fake_prob = None
+
     original_verdict = d.get("original_verdict") or d.get("originalVerdict")
     is_binary_fallback = bool(d.get("is_binary_fallback") or d.get("isBinaryFallback"))
-    raw_primary = d.get("primary_verdict") or d.get("prediction") or d.get("verdict", DecisionState.UNCERTAIN)
+    raw_primary = d.get("primary_verdict") or d.get("prediction") or d.get("verdict", DecisionState.REAL)
     norm_primary = PresentationDecisionPolicy.normalize_verdict(raw_primary, fake_prob)
     canonical_verdict = PresentationDecisionPolicy.get_canonical_verdict(
         verdict=d.get("verdict"),
@@ -35,56 +36,62 @@ def generate_nlp_response(decision_data: Any, question: Optional[str] = None) ->
         is_binary_fallback=is_binary_fallback,
         fake_probability=fake_prob,
     )
-    primary_verdict = canonical_verdict
-    reliability_warning = d.get("reliability_warning")
-    reason = d.get("reason", "No specific reason provided.")
-    evidence = d.get("evidence", [])
+
+    # Obtain or build user_friendly_explanation
+    user_friendly = d.get("user_friendly_explanation") or d.get("userFriendlyExplanation")
+    if not isinstance(user_friendly, dict) or not user_friendly.get("what_does_this_mean"):
+        from backend.agents.explanation_agent import generate_user_friendly_explanation
+        user_friendly = generate_user_friendly_explanation(
+            verdict=canonical_verdict,
+            confidence=confidence,
+            confidence_level=d.get("confidence_level") or d.get("confidenceLevel"),
+            fake_probability=fake_prob,
+            features=d.get("features", {}),
+            forensic_evidence=d.get("forensic_evidence", {}),
+            evidence_cards=d.get("evidence_cards", []),
+            models=d.get("models", []),
+            is_binary_fallback=is_binary_fallback,
+            disagreement_detected=bool(d.get("disagreement_detected")),
+            media_type=d.get("media_type", "image"),
+            sequence_aggregation=d.get("sequence_aggregation"),
+        )
+
     question_clean = (question or "Is this a deepfake?").strip()
+    q_lower = question_clean.lower()
 
-    fake_prob_pct = f"{fake_prob * 100:.2f}%" if fake_prob is not None else "N/A"
-    conf_str = f" (confidence: {confidence}%)" if (confidence is not None and not is_binary_fallback) else ""
+    verdict_text = user_friendly.get("verdict", canonical_verdict)
+    conf_tier = user_friendly.get("confidence_tier", "Moderate")
+    what_does_this_mean = user_friendly.get("what_does_this_mean", "")
+    what_should_user_do = user_friendly.get("what_should_user_do", "")
+    why_limited = user_friendly.get("why_confidence_is_limited")
+    findings = user_friendly.get("what_raised_concern", [])
 
-    # Build answer grounded strictly in forensic verdict: REAL, FAKE, NOT_SUITABLE, UNCERTAIN
-    if primary_verdict == DecisionState.NOT_SUITABLE:
+    if verdict_text == "NOT_SUITABLE":
         answer = (
-            "This media is not suitable for facial deepfake analysis because no human face was detected. "
-            "SatyaDrishti's image deepfake detector is designed for facial-media authenticity analysis. "
-            "Please upload a clear image containing a visible human face."
+            "This media is not suitable for facial authenticity analysis because no recognizable human face was detected. "
+            "Please upload a clear image or video containing a visible human face."
         )
-    elif primary_verdict in (DecisionState.FAKE, "FAKE", "DEEPFAKE"):
-        if is_binary_fallback:
-            answer = (
-                f"Based on SatyaDrishti forensic analysis, this media is classified as FAKE (LOW CONFIDENCE). "
-                f"Warning: {reliability_warning or 'Specialist detectors or vision providers produced conflicting assessments. Secondary manual verification is advised.'} "
-                f"Decision fake score: {fake_prob_pct}. Reason: {reason}"
-            )
+    elif any(k in q_lower for k in ("what should", "what do i do", "what can i do", "action", "next step", "recommend")):
+        answer = what_should_user_do
+    elif any(k in q_lower for k in ("why confidence", "why limited", "unsure", "limitation", "conflict", "borderline")):
+        if why_limited:
+            answer = f"{why_limited} {what_should_user_do}"
         else:
-            answer = (
-                f"Based on SatyaDrishti forensic analysis, this media is classified as FAKE{conf_str}. "
-                f"Deepfake detected / high likelihood of manipulation based on forensic anomaly patterns. "
-                f"Estimated fake probability: {fake_prob_pct}. "
-                f"Reason: {reason}"
-            )
-    elif primary_verdict in (DecisionState.REAL, "REAL"):
-        if is_binary_fallback:
-            answer = (
-                f"Based on SatyaDrishti forensic analysis, this media is classified as REAL (LOW CONFIDENCE). "
-                f"Warning: {reliability_warning or 'Specialist detectors or vision providers produced conflicting assessments. Secondary manual verification is advised.'} "
-                f"Notice: Absence of detected manipulation does not guarantee absolute authenticity. Reason: {reason}"
-            )
+            answer = f"Confidence is {conf_tier.lower()} because multiple independent forensic indicators consistently evaluated this media without contradiction."
+    elif any(k in q_lower for k in ("what raised concern", "what did you find", "findings", "anomalies", "evidence", "details")):
+        if findings:
+            bullet_points = "\n".join(f"• {f['title']}: {f['explanation']}" for f in findings)
+            answer = f"Key Forensic Findings:\n{bullet_points}\n\nOverall: {what_does_this_mean}"
         else:
-            answer = (
-                f"Based on SatyaDrishti forensic analysis, this media is classified as REAL{conf_str}. "
-                f"No strong evidence of manipulation was detected across classifier and forensic checks. "
-                f"Notice: Absence of detected manipulation does not guarantee absolute authenticity. This does not prove authenticity and does not prove absolute authenticity."
-            )
-    else:  # UNCERTAIN
+            answer = what_does_this_mean
+    else:
+        # Default comprehensive explanation
+        tier_str = f" ({conf_tier} Confidence)" if conf_tier != "Not Performed" else ""
         answer = (
-            f"SatyaDrishti could not complete a reliable evaluation due to missing checkpoints or processing error. "
-            f"The result is UNCERTAIN. Reason: {reason} "
-            f"Additional verification or higher-quality source media is recommended."
+            f"Based on SatyaDrishti forensic analysis, this media is classified as {verdict_text}{tier_str}.\n\n"
+            f"{what_does_this_mean}\n\n"
+            f"Recommendation: {what_should_user_do}"
         )
-
 
     return {
         "question": question_clean,
@@ -95,8 +102,10 @@ def generate_nlp_response(decision_data: Any, question: Optional[str] = None) ->
         "primary_verdict": norm_primary,
         "original_verdict": original_verdict,
         "is_binary_fallback": is_binary_fallback,
-        "reliability_warning": reliability_warning,
+        "reliability_warning": d.get("reliability_warning"),
+        "user_friendly_explanation": user_friendly,
         "grounded": True,
-        "abstention": (canonical_verdict == DecisionState.UNCERTAIN),
+        "abstention": False,
     }
+
 

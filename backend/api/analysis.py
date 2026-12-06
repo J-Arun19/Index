@@ -58,8 +58,26 @@ def analyze_media():
             nlp_res = generate_nlp_response(result.get("fusion_result", {}), question=question)
             result["natural_language_answer"] = nlp_res
             return jsonify(result), 200
+        except ValueError as e:
+            return jsonify({
+                'status': 'ERROR',
+                'verdict': 'ERROR',
+                'prediction': 'ERROR',
+                'confidence': None,
+                'confidence_score': None,
+                'reason': str(e),
+                'error': str(e)
+            }), 400
         except Exception as e:
-            return jsonify({'status': 'error', 'error': f'Upload and analysis failed: {str(e)}'}), 500
+            return jsonify({
+                'status': 'ERROR',
+                'verdict': 'ERROR',
+                'prediction': 'ERROR',
+                'confidence': None,
+                'confidence_score': None,
+                'reason': f'Upload and analysis failed: {str(e)}',
+                'error': f'Upload and analysis failed: {str(e)}'
+            }), 500
 
     # Handle standard JSON request with file_id or media_id
     data = request.get_json() or {}
@@ -314,6 +332,7 @@ def get_analysis_details(analysis_id):
     )
     primary_v = canonical_v
 
+    is_error = primary_v in ("ERROR", "FAILURE") or row.get('status') == "ERROR"
     is_not_suitable = primary_v == "NOT_SUITABLE"
     is_illustration = primary_v == "ILLUSTRATION"
     is_fake = primary_v == "FAKE"
@@ -326,7 +345,7 @@ def get_analysis_details(analysis_id):
     conf_val = row.get('confidence') if row.get('confidence') is not None else cached_fusion.get('confidence')
     conf_level_val = cached_fusion.get('confidence_level') or cached_fusion.get('confidenceLevel')
 
-    if is_illustration or is_not_suitable:
+    if is_illustration or is_not_suitable or is_error:
         fake_prob = None
     elif fake_prob is None:
         if is_fake:
@@ -354,18 +373,18 @@ def get_analysis_details(analysis_id):
     else:
         raw_model_score = None
 
-    if is_not_suitable or is_illustration:
+    if is_not_suitable or is_illustration or is_error:
         conf = None
         conf_level = 'Not Performed'
     elif is_uncertain:
         conf = None
         conf_level = 'Uncertified'
     elif is_fallback:
-        conf = float(conf_val) if conf_val is not None else (round(max(fake_prob, 1.0 - fake_prob) * 100.0, 2) if fake_prob is not None else 65.0)
+        conf = float(conf_val) if (conf_val is not None and float(conf_val) > 0.0) else (round(max(fake_prob, 1.0 - fake_prob) * 100.0, 2) if fake_prob is not None else None)
         conf_level = conf_level_val if conf_level_val else 'Low'
     else:
-        conf = float(conf_val) if conf_val is not None else (round(max(fake_prob, 1.0 - fake_prob) * 100.0, 2) if fake_prob is not None else 85.0)
-        conf_level = conf_level_val if conf_level_val else ('High' if conf >= 80 else 'Medium' if conf >= 60 else 'Low')
+        conf = float(conf_val) if (conf_val is not None and float(conf_val) > 0.0) else (round(max(fake_prob, 1.0 - fake_prob) * 100.0, 2) if fake_prob is not None else 85.0)
+        conf_level = conf_level_val if conf_level_val else ('High' if conf is not None and conf >= 80 else 'Medium' if conf is not None and conf >= 60 else 'Low')
 
     # Clean file name and local path
     db_file_name = row.get('file_name') or ''
@@ -441,7 +460,7 @@ def get_analysis_details(analysis_id):
                 import logging
                 logging.getLogger("AnalysisAPI").warning(f"Failed to generate evidence cards for {analysis_id}: {e}")
 
-        elif media_type_str == 'video' and target_media_path and os.path.isfile(target_media_path):
+        elif media_type_str == 'video' and target_media_path and os.path.isfile(target_media_path) and not is_not_suitable and not is_illustration:
             try:
                 import cv2
                 import numpy as np
@@ -482,14 +501,32 @@ def get_analysis_details(analysis_id):
                 import logging
                 logging.getLogger("AnalysisAPI").warning(f"Failed to generate video evidence snapshots for {analysis_id}: {e}")
 
-    if is_illustration:
+    if is_error:
+        explanation_text = "The uploaded media file could not be read or decoded. Facial forensic analysis was not performed."
+        reason_text = row.get('reason') or "Video decode processing error."
+        statement_text = "Video processing error: The uploaded video file could not be read or decoded. Please verify file integrity."
+    elif is_illustration:
         explanation_text = "This image appears to be a stylized illustration, anime, or cartoon rather than a photographic image. SatyaDrishti's deepfake detection models are calibrated for real photographic media and cannot produce meaningful results for non-photographic content. No deepfake analysis was performed."
         reason_text = "Non-photographic media detected: illustration, anime, or cartoon."
         statement_text = "This image appears to be a stylized illustration rather than a photographic image. SatyaDrishti analyzes photographic media and does not evaluate illustrations or cartoons for deepfake manipulation."
     elif is_not_suitable:
-        explanation_text = "No detectable human face was found in this media. Media is not suitable for facial analysis."
-        reason_text = "No suitable face detected."
-        statement_text = "No detectable human face was found in this media. SatyaDrishti's current deepfake detector is designed for facial-media authenticity analysis. Upload clear media containing a visible human face."
+        raw_reason = str(row.get('reason') or '').strip().upper()
+        if 'NO HUMAN FACE DETECTED' in raw_reason or 'NO FACE' in raw_reason:
+            reason_text = "NO HUMAN FACE DETECTED"
+            statement_text = "This video does not contain a detectable human face. SatyaDrishti's face-based deepfake analysis requires a visible human face."
+            explanation_text = statement_text
+        elif 'INSUFFICIENT' in raw_reason:
+            reason_text = "INSUFFICIENT FACE DATA"
+            statement_text = "Human faces were detected, but the available face regions are not clear enough for reliable deepfake analysis."
+            explanation_text = statement_text
+        elif media_type_str == 'video':
+            reason_text = "NO HUMAN FACE DETECTED"
+            statement_text = "This video does not contain a detectable human face. SatyaDrishti's face-based deepfake analysis requires a visible human face."
+            explanation_text = statement_text
+        else:
+            reason_text = "No suitable face detected."
+            statement_text = "No detectable human face was found in this media. SatyaDrishti's current deepfake detector is designed for facial-media authenticity analysis. Upload clear media containing a visible human face."
+            explanation_text = statement_text
     elif is_fake:
         if is_fallback:
             explanation_text = f"Provisional binary assessment: Media leans FAKE. {rel_warning or 'Evidence is uncertified or contains conflicting indicators; manual verification is advised.'}"
@@ -577,7 +614,11 @@ def get_analysis_details(analysis_id):
             if "uncertain" not in e.lower()
         ]
 
-    if is_illustration:
+    if is_error:
+        explanation_text = "The uploaded media file could not be read or decoded. Facial forensic analysis was not performed."
+        reason_text = row.get('reason') or "Video decode processing error."
+        statement_text = "Video processing error: The uploaded video file could not be read or decoded. Please verify file integrity."
+    elif is_illustration:
         rec_text = "Upload a clear photograph of a real person for deepfake analysis. SatyaDrishti cannot assess illustrations, anime, or cartoon artwork."
     elif is_not_suitable:
         rec_text = "Upload a clear media file containing a visible human face."
@@ -999,6 +1040,7 @@ def submit_analysis_feedback(analysis_id):
 
     # Resolve user ownership from Bearer token if present, falling back to payload / analysis record
     user_id = None
+    user_payload = None
     token = get_bearer_token()
     if token:
         is_valid, user_payload, _ = verify_token(token)
@@ -1007,6 +1049,19 @@ def submit_analysis_feedback(analysis_id):
 
     if not user_id:
         user_id = data.get("user_id") or analysis_data.get("user_id")
+
+    # Enforce ownership: ordinary users cannot submit feedback on another user's private analysis
+    analysis_owner = str(analysis_data.get("user_id") or analysis_data.get("owner_id") or "").strip().lower()
+    if analysis_owner and user_id:
+        is_admin_or_analyst = False
+        if user_payload:
+            from backend.utils.auth import is_authorized_analyst_or_admin
+            is_admin_or_analyst, _ = is_authorized_analyst_or_admin(user_payload)
+        if not is_admin_or_analyst and str(user_id).strip().lower() != analysis_owner:
+            return jsonify({
+                "status": "error",
+                "error": "Forbidden: You cannot submit feedback on an analysis owned by another user."
+            }), 403
 
     orig_pred = analysis_data.get("prediction") or analysis_data.get("canonical_verdict") or "UNKNOWN"
     user_correction = data.get("user_correction")
@@ -1153,17 +1208,46 @@ def submit_analysis_feedback(analysis_id):
 @analysis_bp.route('/analysis/<analysis_id>/feedback', methods=['GET'])
 @analysis_bp.route('/<analysis_id>/feedback', methods=['GET'])
 def get_analysis_feedback_endpoint(analysis_id):
-    """Retrieves user feedback associated with a specific analysis."""
-    from backend.core.database import get_analysis_feedback
+    """
+    Retrieves user feedback associated with a specific analysis.
+    Protected: requires authentication.
+    Ordinary users can only view feedback for their own analyses.
+    Analysts and administrators can view any analysis feedback.
+    """
+    from backend.utils.auth import get_authenticated_user, is_authorized_analyst_or_admin
+    from backend.core.database import get_analysis_feedback, get_analysis_by_id
+
     fb = get_analysis_feedback(analysis_id)
-    if fb:
+    if not fb:
         return jsonify({
             "status": "success",
-            "feedback": fb
+            "feedback": None
         }), 200
+
+    analysis_rec = get_analysis_by_id(analysis_id)
+    analysis_user_id = ""
+    if analysis_rec:
+        analysis_user_id = str(analysis_rec.get("user_id") or analysis_rec.get("owner_id") or "").strip().lower()
+    fb_user_id = str(fb.get("user_id") or "").strip().lower()
+
+    # If the analysis or feedback belongs to a specific user, enforce strict ownership / role check
+    if analysis_user_id or fb_user_id:
+        user_info, error_resp = get_authenticated_user(request)
+        if error_resp:
+            return error_resp
+
+        is_analyst_or_admin, _ = is_authorized_analyst_or_admin(user_info)
+        if not is_analyst_or_admin:
+            request_user_id = str(user_info.get("id") or user_info.get("sub") or "").strip().lower()
+            if (fb_user_id and fb_user_id != request_user_id) or (analysis_user_id and analysis_user_id != request_user_id):
+                return jsonify({
+                    "status": "error",
+                    "error": "Forbidden: You are not authorized to view feedback submitted by another user."
+                }), 403
+
     return jsonify({
         "status": "success",
-        "feedback": None
+        "feedback": fb
     }), 200
 
 
@@ -1172,9 +1256,23 @@ def get_analysis_feedback_endpoint(analysis_id):
 def get_feedback_queue_endpoint():
     """
     Returns unverified feedback items for expert forensic analyst review.
+    Protected endpoint: requires valid Supabase JWT and analyst or administrator privileges.
     Filterable by ?status=UNVERIFIED|VERIFIED_CORRECT|VERIFIED_INCORRECT|REJECTED
     """
+    from backend.utils.auth import get_authenticated_user, is_authorized_analyst_or_admin
     from backend.core.database import get_feedback_queue
+
+    user_info, error_resp = get_authenticated_user(request)
+    if error_resp:
+        return error_resp
+
+    is_authorized, reason = is_authorized_analyst_or_admin(user_info)
+    if not is_authorized:
+        return jsonify({
+            "status": "error",
+            "error": reason or "Forbidden: Access to the feedback review queue requires analyst or administrator privileges."
+        }), 403
+
     status_filter = request.args.get("status")
     items = get_feedback_queue(status_filter=status_filter)
     return jsonify({
@@ -1195,7 +1293,7 @@ def verify_feedback_endpoint(feedback_id):
     Authorized reviewers inspect disputed cases and assign verified REAL, FAKE or UNVERIFIED labels.
     Never treats unverified user feedback as ground truth.
     """
-    from backend.utils.auth import get_bearer_token, verify_token, is_authorized_reviewer
+    from backend.utils.auth import get_bearer_token, verify_token, is_authorized_analyst_or_admin
     from backend.core.database import verify_feedback, get_feedback_by_id
 
     # 1. Supabase JWT Authentication
@@ -1214,7 +1312,7 @@ def verify_feedback_endpoint(feedback_id):
         }), 401
 
     # 2. Reviewer Role Authorization (trusted server claims & env whitelists; rejects user_metadata and service_role)
-    authorized, reason = is_authorized_reviewer(user_info)
+    authorized, reason = is_authorized_analyst_or_admin(user_info)
     if not authorized:
         return jsonify({
             "status": "error",
@@ -1403,8 +1501,22 @@ def get_verified_dataset_endpoint():
     """
     Returns the dataset of reviewed, expert-verified feedback samples.
     Excludes unverified user feedback.
+    Protected: requires analyst or administrator privileges.
     """
+    from backend.utils.auth import get_authenticated_user, is_authorized_analyst_or_admin
     from backend.core.database import get_verified_training_dataset
+
+    user_info, error_resp = get_authenticated_user(request)
+    if error_resp:
+        return error_resp
+
+    is_authorized, reason = is_authorized_analyst_or_admin(user_info)
+    if not is_authorized:
+        return jsonify({
+            "status": "error",
+            "error": reason or "Forbidden: Access to verified training dataset requires analyst or administrator privileges."
+        }), 403
+
     dataset = get_verified_training_dataset()
     return jsonify({
         "status": "success",
@@ -1420,11 +1532,31 @@ def curate_dataset_endpoint():
     """
     Curates verified feedback into an immutable versioned training dataset.
     Prevents duplicates, enforces train/eval split without leakage, and assigns dataset version.
+    Protected: strictly requires administrator privileges.
     """
+    import logging
+    from backend.utils.auth import get_authenticated_user, is_authorized_admin
     from backend.evaluation.model_evaluator import DatasetCurator
+
+    user_info, error_resp = get_authenticated_user(request)
+    if error_resp:
+        return error_resp
+
+    is_admin, reason = is_authorized_admin(user_info)
+    if not is_admin:
+        return jsonify({
+            "status": "error",
+            "error": reason or "Forbidden: Dataset curation requires administrator privileges."
+        }), 403
+
     data = request.get_json() or {}
     dataset_version = data.get("dataset_version") or f"v{int(time.time())}_verified"
     train_ratio = float(data.get("train_ratio", 0.8))
+
+    auth_logger = logging.getLogger("ModelGovernanceAudit")
+    auth_logger.info(
+        f"Audit: Administrator '{user_info.get('id')}' ({user_info.get('email')}) initiated dataset curation '{dataset_version}'."
+    )
 
     try:
         manifest = DatasetCurator.curate_verified_dataset(
@@ -1451,14 +1583,34 @@ def retrain_model_endpoint():
     Manually triggers a candidate model retraining run using verified feedback data.
     Never retrains automatically on user feedback submission.
     Preserves active production model weights unchanged.
+    Protected: strictly requires administrator privileges.
     """
+    import logging
+    from backend.utils.auth import get_authenticated_user, is_authorized_admin
     from backend.training.feedback_retraining_pipeline import run_candidate_retraining
+
+    user_info, error_resp = get_authenticated_user(request)
+    if error_resp:
+        return error_resp
+
+    is_admin, reason = is_authorized_admin(user_info)
+    if not is_admin:
+        return jsonify({
+            "status": "error",
+            "error": reason or "Forbidden: Model retraining requires administrator privileges."
+        }), 403
+
     data = request.get_json() or {}
     candidate_version = data.get("candidate_version") or f"v{int(time.time())}_candidate"
     dataset_version = data.get("dataset_version") or "v1.0_verified"
     epochs = int(data.get("epochs", 2))
     batch_size = int(data.get("batch_size", 8))
     lr = float(data.get("learning_rate", 1e-4))
+
+    auth_logger = logging.getLogger("ModelGovernanceAudit")
+    auth_logger.info(
+        f"Audit: Administrator '{user_info.get('id')}' ({user_info.get('email')}) triggered candidate retraining for '{candidate_version}'."
+    )
 
     try:
         run_data = run_candidate_retraining(
@@ -1487,12 +1639,32 @@ def evaluate_candidate_endpoint():
     """
     Evaluates candidate model against independent validation benchmark.
     Reports accuracy, precision, recall, F1, FPR, FNR and safety gate pass/fail.
+    Protected: strictly requires administrator privileges.
     """
+    import logging
+    from backend.utils.auth import get_authenticated_user, is_authorized_admin
     from backend.evaluation.model_evaluator import ModelEvaluator
+
+    user_info, error_resp = get_authenticated_user(request)
+    if error_resp:
+        return error_resp
+
+    is_admin, reason = is_authorized_admin(user_info)
+    if not is_admin:
+        return jsonify({
+            "status": "error",
+            "error": reason or "Forbidden: Model evaluation gating requires administrator privileges."
+        }), 403
+
     data = request.get_json() or {}
     candidate_version = data.get("candidate_version")
     if not candidate_version:
         return jsonify({"status": "error", "error": "candidate_version is required"}), 400
+
+    auth_logger = logging.getLogger("ModelGovernanceAudit")
+    auth_logger.info(
+        f"Audit: Administrator '{user_info.get('id')}' ({user_info.get('email')}) requested candidate evaluation for '{candidate_version}'."
+    )
 
     try:
         report = ModelEvaluator.evaluate_candidate_model(candidate_version=candidate_version)
@@ -1515,15 +1687,36 @@ def promote_candidate_endpoint():
     Promotes evaluated candidate model to PRODUCTION.
     Requires explicit administrator sign-off.
     Preserves rollback capability by demoting previous production version.
+    Protected: strictly requires administrator privileges.
     """
+    import logging
+    from backend.utils.auth import get_authenticated_user, is_authorized_admin
     from backend.evaluation.model_evaluator import ModelRegistry
+
+    user_info, error_resp = get_authenticated_user(request)
+    if error_resp:
+        return error_resp
+
+    is_admin, reason = is_authorized_admin(user_info)
+    if not is_admin:
+        return jsonify({
+            "status": "error",
+            "error": reason or "Forbidden: Model promotion requires administrator privileges."
+        }), 403
+
     data = request.get_json() or {}
     candidate_version = data.get("candidate_version")
-    approved_by = data.get("approved_by") or "Lead Forensic Administrator"
+    admin_name = user_info.get("email") or "Authorized Administrator"
+    approved_by = data.get("approved_by") or f"Administrator ({admin_name})"
     approval_notes = data.get("approval_notes") or "Passed independent benchmark validation and safety deployment gate."
 
     if not candidate_version:
         return jsonify({"status": "error", "error": "candidate_version is required"}), 400
+
+    auth_logger = logging.getLogger("ModelGovernanceAudit")
+    auth_logger.warning(
+        f"Audit: Administrator '{user_info.get('id')}' ({user_info.get('email')}) promoted candidate model '{candidate_version}' to PRODUCTION."
+    )
 
     try:
         ModelRegistry.promote_to_production(
@@ -1550,11 +1743,32 @@ def promote_candidate_endpoint():
 def rollback_model_endpoint():
     """
     Rolls back the active production model to the immediate previous archived production version.
+    Protected: strictly requires administrator privileges.
     """
+    import logging
+    from backend.utils.auth import get_authenticated_user, is_authorized_admin
     from backend.evaluation.model_evaluator import ModelRegistry
+
+    user_info, error_resp = get_authenticated_user(request)
+    if error_resp:
+        return error_resp
+
+    is_admin, reason = is_authorized_admin(user_info)
+    if not is_admin:
+        return jsonify({
+            "status": "error",
+            "error": reason or "Forbidden: Model rollback requires administrator privileges."
+        }), 403
+
     data = request.get_json() or {}
-    approved_by = data.get("approved_by") or "Lead Forensic Administrator"
+    admin_name = user_info.get("email") or "Authorized Administrator"
+    approved_by = data.get("approved_by") or f"Administrator ({admin_name})"
     reason = data.get("reason") or "Operational rollback requested by administrator."
+
+    auth_logger = logging.getLogger("ModelGovernanceAudit")
+    auth_logger.warning(
+        f"Audit: Administrator '{user_info.get('id')}' ({user_info.get('email')}) executed model rollback. Reason: {reason}"
+    )
 
     try:
         res = ModelRegistry.rollback_to_previous(approved_by=approved_by, reason=reason)
@@ -1576,8 +1790,22 @@ def rollback_model_endpoint():
 def get_models_registry_endpoint():
     """
     Returns version registry of production, candidate, and archived models with their verified benchmark metrics.
+    Protected: requires analyst or administrator privileges.
     """
+    from backend.utils.auth import get_authenticated_user, is_authorized_analyst_or_admin
     from backend.evaluation.model_evaluator import ModelRegistry
+
+    user_info, error_resp = get_authenticated_user(request)
+    if error_resp:
+        return error_resp
+
+    is_authorized, reason = is_authorized_analyst_or_admin(user_info)
+    if not is_authorized:
+        return jsonify({
+            "status": "error",
+            "error": reason or "Forbidden: Access to model registry requires analyst or administrator privileges."
+        }), 403
+
     reg = ModelRegistry.get_registry()
     return jsonify({
         "status": "success",

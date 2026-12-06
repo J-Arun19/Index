@@ -14,12 +14,14 @@ import {
   CheckCircle2,
   Lock,
   ChevronRight,
+  LogOut,
 } from "lucide-react";
+import { toast } from "sonner";
 import { Logo } from "@/components/Logo";
 import { Button } from "@/components/ui/button";
 import { BiometricScannerHUD } from "@/components/BiometricScannerHUD";
 import { CyberBackground } from "@/components/CyberBackground";
-import { authStore } from "@/lib/auth-store";
+import { authStore, useAuthState } from "@/lib/auth-store";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -37,10 +39,25 @@ export const Route = createFileRoute("/")({
 
 function StartingLandingPage() {
   const navigate = useNavigate();
+  const { isAuthenticated, user, isInitialized } = useAuthState();
+  const isAuthed = isInitialized && isAuthenticated && Boolean(user);
   const [activeTab, setActiveTab] = useState<"vision" | "video" | "audio">("vision");
   const [metricCount, setMetricCount] = useState(99.4);
 
+  const handleSignOut = async () => {
+    try {
+      await authStore.signOut();
+      toast.success("Signed out successfully.");
+    } catch (err) {
+      console.error("Sign out error:", err);
+      toast.error("Failed to sign out.");
+    }
+  };
+
   useEffect(() => {
+    if (typeof window !== "undefined") {
+      (window as any).__REACT_HYDRATED__ = true;
+    }
     const timer = setInterval(() => {
       setMetricCount((prev) => +(99.3 + Math.random() * 0.5).toFixed(1));
     }, 2000);
@@ -72,29 +89,72 @@ function StartingLandingPage() {
           </div>
 
           {/* Action links */}
-          <div className="flex items-center gap-3">
-            <Link
-              to="/login"
-              className="text-xs font-medium text-slate-300 hover:text-white px-3 py-1.5 rounded-md hover:bg-slate-800/60 transition-colors"
-            >
-              Sign In
-            </Link>
-            <Link
-              to="/signup"
-              className="hidden sm:inline-flex text-xs font-medium text-sky-400 hover:text-sky-300 border border-sky-500/30 hover:border-sky-500/60 px-3.5 py-1.5 rounded-md transition-all bg-sky-500/5"
-            >
-              Create Account
-            </Link>
-            <Link to="/dashboard">
-              <Button
-                size="sm"
-                className="relative bg-gradient-to-r from-sky-600 to-cyan-600 hover:from-sky-500 hover:to-cyan-500 text-white text-xs font-semibold px-4 shadow-md shadow-sky-600/20 overflow-hidden group"
-              >
-                <div className="absolute inset-0 animate-shimmer pointer-events-none" />
-                <span>Launch Console</span>
-                <ArrowRight className="ml-1.5 h-3.5 w-3.5 transition-transform group-hover:translate-x-1" />
-              </Button>
-            </Link>
+          <div className="flex items-center gap-2 sm:gap-3">
+            {isAuthed ? (
+              <>
+                <Link
+                  to="/dashboard"
+                  id="header-dashboard-btn"
+                  className="text-xs font-semibold text-sky-400 hover:text-sky-300 px-3 py-1.5 rounded-md hover:bg-slate-800/60 transition-colors"
+                >
+                  Dashboard
+                </Link>
+                <Link
+                  to="/dashboard"
+                  id="header-launch-console-btn"
+                  className="inline-flex"
+                >
+                  <Button
+                    size="sm"
+                    className="relative bg-gradient-to-r from-sky-600 to-cyan-600 hover:from-sky-500 hover:to-cyan-500 text-white text-xs font-semibold px-4 shadow-md shadow-sky-600/20 overflow-hidden group cursor-pointer"
+                  >
+                    <div className="absolute inset-0 animate-shimmer pointer-events-none" />
+                    <span>Launch Console</span>
+                    <ArrowRight className="ml-1.5 h-3.5 w-3.5 transition-transform group-hover:translate-x-1" />
+                  </Button>
+                </Link>
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  id="header-signout-btn"
+                  className="text-xs font-medium text-slate-300 hover:text-rose-400 border border-slate-700/60 hover:border-rose-500/40 px-3 py-1.5 rounded-md hover:bg-rose-500/10 transition-colors flex items-center gap-1.5 cursor-pointer"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  <span>Sign Out</span>
+                </button>
+              </>
+            ) : (
+              <>
+                <Link
+                  to="/login"
+                  id="header-signin-btn"
+                  className="text-xs font-medium text-slate-300 hover:text-white px-3 py-1.5 rounded-md hover:bg-slate-800/60 transition-colors"
+                >
+                  Sign In
+                </Link>
+                <Link
+                  to="/signup"
+                  id="header-register-btn"
+                  className="inline-flex text-xs font-medium text-sky-400 hover:text-sky-300 border border-sky-500/40 hover:border-sky-500/70 px-3.5 py-1.5 rounded-md transition-all bg-sky-500/10 hover:bg-sky-500/20"
+                >
+                  Register
+                </Link>
+                <Link
+                  to="/login"
+                  id="header-launch-console-btn"
+                  className="inline-flex"
+                >
+                  <Button
+                    size="sm"
+                    className="relative bg-gradient-to-r from-sky-600 to-cyan-600 hover:from-sky-500 hover:to-cyan-500 text-white text-xs font-semibold px-4 shadow-md shadow-sky-600/20 overflow-hidden group cursor-pointer"
+                  >
+                    <div className="absolute inset-0 animate-shimmer pointer-events-none" />
+                    <span>Launch Console</span>
+                    <ArrowRight className="ml-1.5 h-3.5 w-3.5 transition-transform group-hover:translate-x-1" />
+                  </Button>
+                </Link>
+              </>
+            )}
           </div>
         </div>
       </header>
@@ -128,10 +188,14 @@ function StartingLandingPage() {
 
             {/* CTA Group */}
             <div className="flex flex-wrap items-center gap-3.5 pt-2">
-              <Link to="/login">
+              <Link
+                to={isAuthed ? "/dashboard" : "/login"}
+                id="hero-enter-workspace-btn"
+                className="inline-flex"
+              >
                 <Button
                   size="lg"
-                  className="relative h-11 px-6 bg-gradient-to-r from-sky-600 to-cyan-600 hover:from-sky-500 hover:to-cyan-500 text-white text-xs font-semibold shadow-lg shadow-sky-600/30 overflow-hidden group"
+                  className="relative h-11 px-6 bg-gradient-to-r from-sky-600 to-cyan-600 hover:from-sky-500 hover:to-cyan-500 text-white text-xs font-semibold shadow-lg shadow-sky-600/30 overflow-hidden group cursor-pointer"
                 >
                   <div className="absolute inset-0 animate-shimmer pointer-events-none" />
                   <ShieldCheck className="mr-2 h-4 w-4 text-sky-200" />
@@ -140,26 +204,17 @@ function StartingLandingPage() {
                 </Button>
               </Link>
 
-              <Link to="/signup">
-                <Button
-                  variant="outline"
-                  size="lg"
-                  className="h-11 px-5 border-slate-700 bg-slate-900/60 hover:bg-slate-800 text-slate-200 text-xs font-medium hover:border-sky-500/50 transition-all"
-                >
-                  Register Account
-                </Button>
-              </Link>
-
-              <button
-                type="button"
-                onClick={() => {
-                  authStore.signInGuest();
-                  navigate({ to: "/dashboard" });
-                }}
-                className="text-xs text-slate-400 hover:text-sky-400 underline underline-offset-4 cursor-pointer pl-1 transition-colors bg-transparent border-0 p-0"
-              >
-                Guest Analyst Demo →
-              </button>
+              {!isAuthed && (
+                <Link to="/signup" id="hero-register-btn">
+                  <Button
+                    variant="outline"
+                    size="lg"
+                    className="h-11 px-5 border-slate-700 bg-slate-900/60 hover:bg-slate-800 text-slate-200 text-xs font-medium hover:border-sky-500/50 transition-all cursor-pointer"
+                  >
+                    Register
+                  </Button>
+                </Link>
+              )}
             </div>
 
             {/* Quick Live Telemetry Bar */}
@@ -295,17 +350,39 @@ function StartingLandingPage() {
               Sign in with your analyst credentials or explore our instant live forensic demo console.
             </p>
             <div className="flex flex-wrap justify-center gap-3 pt-2">
-              <Link to="/login">
-                <Button className="h-10 px-6 bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold">
-                  Sign In Now
-                  <ArrowRight className="ml-2 h-3.5 w-3.5" />
-                </Button>
-              </Link>
-              <Link to="/signup">
-                <Button variant="outline" className="h-10 px-5 text-xs border-slate-700 bg-slate-900/60 hover:bg-slate-800 text-slate-200">
-                  Create Analyst Account
-                </Button>
-              </Link>
+              {isAuthed ? (
+                <>
+                  <Link to="/dashboard" id="bottom-dashboard-btn">
+                    <Button className="h-10 px-6 bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold cursor-pointer">
+                      Open Dashboard
+                      <ArrowRight className="ml-2 h-3.5 w-3.5" />
+                    </Button>
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={handleSignOut}
+                    id="bottom-signout-btn"
+                    className="h-10 px-5 text-xs rounded-md border border-slate-700 bg-slate-900/60 hover:bg-rose-950/40 hover:border-rose-500/50 text-slate-200 hover:text-rose-300 transition-colors flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    <span>Sign Out</span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <Link to="/login" id="bottom-signin-btn">
+                    <Button className="h-10 px-6 bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold cursor-pointer">
+                      Sign In Now
+                      <ArrowRight className="ml-2 h-3.5 w-3.5" />
+                    </Button>
+                  </Link>
+                  <Link to="/signup" id="bottom-register-btn">
+                    <Button variant="outline" className="h-10 px-5 text-xs border-slate-700 bg-slate-900/60 hover:bg-slate-800 text-slate-200 cursor-pointer">
+                      Register
+                    </Button>
+                  </Link>
+                </>
+              )}
             </div>
           </div>
         </section>
@@ -320,9 +397,29 @@ function StartingLandingPage() {
             <span>— Explainable Agentic AI Media Authenticity Platform</span>
           </div>
           <div className="flex items-center gap-4 text-[11px]">
-            <Link to="/login" className="hover:text-sky-400 transition-colors">Sign In</Link>
-            <Link to="/signup" className="hover:text-sky-400 transition-colors">Sign Up</Link>
-            <Link to="/dashboard" className="hover:text-sky-400 transition-colors">Console</Link>
+            {isAuthed ? (
+              <>
+                <Link to="/dashboard" className="hover:text-sky-400 transition-colors">Dashboard</Link>
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  className="hover:text-rose-400 transition-colors cursor-pointer"
+                >
+                  Sign Out
+                </button>
+              </>
+            ) : (
+              <>
+                <Link to="/login" className="hover:text-sky-400 transition-colors">Sign In</Link>
+                <Link to="/signup" className="hover:text-sky-400 transition-colors">Register</Link>
+              </>
+            )}
+            <Link
+              to={isAuthed ? "/dashboard" : "/login"}
+              className="hover:text-sky-400 transition-colors"
+            >
+              Console
+            </Link>
           </div>
         </div>
       </footer>

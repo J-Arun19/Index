@@ -216,12 +216,21 @@ class VisionAnalysisService:
         # Always record local forensic analysis in results
         provider_results["local_forensic"] = local_result
 
+        # When vision providers are explicitly requested, include local_forensic among attempted/succeeded
+        # If no vision providers are requested (selected_providers=[]), do not force a vision consensus
+        if selected_providers is None or len(selected_providers) > 0:
+            all_attempted = ["local_forensic"] + providers_attempted if "local_forensic" not in providers_attempted else list(providers_attempted)
+            all_succeeded = ["local_forensic"] + providers_succeeded if ("local_forensic" not in providers_succeeded and local_result.get("success")) else list(providers_succeeded)
+        else:
+            all_attempted = list(providers_attempted)
+            all_succeeded = list(providers_succeeded)
+
         # 3. Multi-Provider Consensus Synthesis
         return self._synthesize_image_consensus(
             local_result=local_result,
             provider_results=provider_results,
-            providers_attempted=providers_attempted,
-            providers_succeeded=providers_succeeded,
+            providers_attempted=all_attempted,
+            providers_succeeded=all_succeeded,
             providers_failed=providers_failed,
             total_cost_usd=round(total_cost_usd, 6),
             media_examined=f"Full image ({w}x{h}px)" + (f", face region ({face_bbox[2]}x{face_bbox[3]}px)" if face_bbox else ""),
@@ -585,7 +594,7 @@ class VisionAnalysisService:
             limitations.append("Low input resolution (<256px); high-frequency generative artifacts may be attenuated.")
 
         face_detected = face_bbox is not None and len(face_bbox) == 4
-        visual_synthetic_score = 0.10
+        visual_synthetic_score = 0.50
         face_assessment = "No human face region detected."
         compression_distinction = "Standard uniform camera sensor noise and compression pattern."
 
@@ -647,7 +656,9 @@ class VisionAnalysisService:
                     else:
                         compression_distinction = (
                             "Consistent noise field: Compression characteristics and high-frequency noise levels "
-                            "are uniform between facial region and background."
+                            "are uniform between facial region and background. Note: Uniformity indicates absence "
+                            "of compositing or splicing, but does not independently establish authenticity against "
+                            "full-frame generative AI synthesis."
                         )
 
                 face_assessment = (
@@ -656,7 +667,15 @@ class VisionAnalysisService:
                 )
 
         visual_synthetic_score = float(np.clip(visual_synthetic_score, 0.05, 0.95))
-        assessment = "FAKE" if visual_synthetic_score >= 0.60 else ("REAL" if visual_synthetic_score <= 0.30 else "INCONCLUSIVE")
+        if anomalies:
+            assessment = "FAKE" if visual_synthetic_score >= 0.60 else "INCONCLUSIVE"
+            conf = round(abs(visual_synthetic_score - 0.5) * 2, 2)
+        else:
+            # Deterministic boundary and edge checks only evaluate local splicing seams.
+            # Absence of splicing artifacts does not prove camera authenticity;
+            # full-frame diffusion models synthesize the face and background together seamlessly.
+            assessment = "INCONCLUSIVE"
+            conf = 0.0
 
         return {
             "provider": "local_forensic",
@@ -665,7 +684,10 @@ class VisionAnalysisService:
             "success": True,
             "is_external_ai": False,
             "assessment": assessment,
-            "confidence": round(abs(visual_synthetic_score - 0.5) * 2, 2),
+            "confidence": conf,
+            "reliability": 0.40,
+            "is_valid": True,
+            "is_independent": False,
             "visual_synthetic_score": round(visual_synthetic_score, 4),
             "observable_anomalies": anomalies,
             "face_regions_assessment": face_assessment,
@@ -798,18 +820,24 @@ class VisionAnalysisService:
                 ext_scores.append(score_val)
                 synthetic_scores.append(score_val)
 
-        # Consensus determination across all eligible reporting providers (external + local)
+        # Consensus determination across eligible reporting providers that were attempted
         reporting_providers = []
-        for pid, pres in provider_results.items():
-            if pres.get("success"):
+        for pid in providers_attempted:
+            pres = provider_results.get(pid)
+            if pres and pres.get("success"):
                 ass = str(pres.get("assessment", "INCONCLUSIVE")).upper().strip()
                 if ass in ("REAL", "FAKE"):
+                    is_ext = bool(pres.get("is_external_ai", pid != "local_forensic"))
                     reporting_providers.append({
                         "id": pid,
                         "name": pres.get("name", pid),
                         "assessment": ass,
                         "score": pres.get("visual_synthetic_score"),
-                        "is_external": pres.get("is_external_ai", pid != "local_forensic"),
+                        "is_external": is_ext,
+                        "confidence": float(pres.get("confidence", 0.50)),
+                        "reliability": float(pres.get("reliability", 0.80 if is_ext else 0.40)),
+                        "is_valid": True,
+                        "is_independent": is_ext,
                     })
 
         fake_providers = [p for p in reporting_providers if p["assessment"] == "FAKE"]
@@ -817,6 +845,7 @@ class VisionAnalysisService:
         fake_votes = len(fake_providers)
         real_votes = len(real_providers)
         total_eligible = len(reporting_providers)
+        has_external_ai = bool(any(p.get("is_external", False) for p in reporting_providers))
 
         if total_eligible == 0:
             consensus_assessment = "LOCAL_ONLY" if not providers_attempted else "INCONCLUSIVE"
@@ -824,13 +853,11 @@ class VisionAnalysisService:
             avg_synthetic_score = float(np.mean(synthetic_scores)) if synthetic_scores else 0.50
         elif fake_votes > 0 and real_votes > 0:
             consensus_assessment = "DISAGREEMENT"
-            fake_names = ", ".join(p['name'] for p in fake_providers)
-            real_names = ", ".join(p['name'] for p in real_providers)
             consensus_reason = (
-                f"Provider disagreement detected: {fake_names} assessed FAKE, whereas {real_names} assessed REAL "
-                f"({fake_votes} FAKE vs {real_votes} REAL across {total_eligible} eligible providers)."
+                f"Vision provider disagreement: {', '.join(p['name'] for p in fake_providers)} assessed FAKE, "
+                f"whereas {', '.join(p['name'] for p in real_providers)} assessed REAL."
             )
-            all_anomalies.append(f"Provider Disagreement: Conflicting assessments between vision providers ({fake_names}: FAKE vs {real_names}: REAL).")
+            all_anomalies.append("Provider Disagreement: Conflicting assessments between vision providers.")
             avg_synthetic_score = float(np.mean(synthetic_scores)) if synthetic_scores else 0.50
         elif fake_votes > 0 and real_votes == 0:
             consensus_assessment = "FAKE"
@@ -839,7 +866,7 @@ class VisionAnalysisService:
             else:
                 p_name = fake_providers[0]['name']
                 consensus_reason = f"{p_name} indicates synthetic manipulation (single active provider; 1/1)."
-            avg_synthetic_score = float(np.mean(ext_scores)) if ext_scores else 0.75
+            avg_synthetic_score = float(np.mean(ext_scores or synthetic_scores)) if (ext_scores or synthetic_scores) else 0.75
         elif real_votes > 0 and fake_votes == 0:
             consensus_assessment = "REAL"
             if total_eligible >= 2:
@@ -847,15 +874,15 @@ class VisionAnalysisService:
             else:
                 p_name = real_providers[0]['name']
                 consensus_reason = f"{p_name} indicates authentic natural imagery (single active provider; 1/1)."
-            # Filter out local heuristic anomalies and benign mobile filter notes when confirmed authentic by AI
+            # Filter out benign mobile beauty filter notes when confirmed authentic by AI
             all_anomalies = [
-                a for a in all_anomalies 
-                if ("beauty filter" not in a.lower() and "mobile" not in a.lower() and "selective face texture" not in a.lower() and "unnatural boundary" not in a.lower())
+                a for a in all_anomalies
+                if ("beauty filter" not in a.lower() and "mobile" not in a.lower())
             ]
-            avg_synthetic_score = float(np.mean(ext_scores)) if ext_scores else 0.15
+            avg_synthetic_score = float(np.mean(ext_scores or synthetic_scores)) if (ext_scores or synthetic_scores) else 0.15
         else:
             consensus_assessment = "INCONCLUSIVE"
-            consensus_reason = "External AI vision providers returned inconclusive assessments."
+            consensus_reason = "Vision providers returned inconclusive assessments."
             avg_synthetic_score = float(np.mean(synthetic_scores)) if synthetic_scores else 0.50
 
         # Construct canonical object
@@ -866,6 +893,7 @@ class VisionAnalysisService:
             "providers_succeeded": providers_succeeded,
             "providers_failed": providers_failed,
             "provider_results": provider_results,
+            "reporting_providers": reporting_providers,
             "consensus_assessment": consensus_assessment,
             "consensus_reason": consensus_reason,
             "visual_synthetic_score": round(avg_synthetic_score, 4),
@@ -875,7 +903,8 @@ class VisionAnalysisService:
             "limitations": all_limitations,
             "approx_cost_usd": total_cost_usd,
             "media_examined": media_examined,
-            "external_ai_configured": len(providers_attempted) > 0,
+            "external_ai_configured": len([p for p in providers_attempted if p != "local_forensic"]) > 0,
+            "has_external_ai": has_external_ai,
         }
 
     def _format_adapter_result(
@@ -911,6 +940,9 @@ class VisionAnalysisService:
             "is_external_ai": True,
             "assessment": raw_assessment,
             "confidence": round(conf, 4),
+            "reliability": 0.80,
+            "is_valid": success and raw_assessment in ("REAL", "FAKE"),
+            "is_independent": True,
             "visual_synthetic_score": round(synth_score, 4),
             "observable_anomalies": anomalies,
             "face_regions_assessment": str(parsed.get("face_regions_assessment", "")),
@@ -934,6 +966,9 @@ class VisionAnalysisService:
             "is_external_ai": True,
             "assessment": "INCONCLUSIVE",
             "confidence": 0.0,
+            "reliability": 0.0,
+            "is_valid": False,
+            "is_independent": True,
             "visual_synthetic_score": 0.50,
             "observable_anomalies": [],
             "face_regions_assessment": "Provider call failed.",
